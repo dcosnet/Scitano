@@ -8,8 +8,10 @@
 | Operating System | Linux (glibc) | Linux (glibc), macOS |
 | Display server | X11 | X11 or Wayland (XWayland) |
 | RAM | 512 MB | 1 GB |
-| Disk (build) | 200 MB | 500 MB |
-| Disk (release binary) | 5 MB | 5 MB |
+| Disk (build) | 300 MB | 600 MB |
+| Disk (release binary) | 12 MB | 12 MB |
+
+There are no DBus, portal, or GTK dependencies.
 
 ## Install Rust (if needed)
 
@@ -25,20 +27,16 @@ cargo --version
 
 ## Clone and Build
 
-### Option 1: Using build.sh (recommended)
+### Option 1: Using build.sh
 
 ```bash
 git clone https://git.dcos.net/dcosnet/scitano.git
 cd scitano
-chmod +x build.sh
 ./build.sh
 ```
 
-The `build.sh` script handles:
-- Rust version check (>= 1.75)
-- Clean release build with LTO
-- Binary size reporting
-- Install to `~/.local/bin/` (optional)
+The `build.sh` script simply runs a release build with incremental
+compilation disabled (`CARGO_INCREMENTAL=0 cargo build --release`).
 
 ### Option 2: Manual cargo build
 
@@ -74,14 +72,22 @@ Scitano opens with two sample buffers (`hello.rs` and `script.py`) pre-loaded.
 
 ## First 60 Seconds
 
-1. **Save a file** — Press `Ctrl+O` while in the `hello.rs` tab
-2. **Cut a line** — Move cursor to any line, press `Ctrl+K` (text from cursor to EOL is killed)
-3. **Paste it back** — Press `Ctrl+U` to yank the kill-ring
-4. **Build it** — Save first (`Ctrl+O`), then press `Ctrl+B` to compile and run the Rust file
-5. **Check output** — Click the "Build Logs" tab in the bottom panel
-6. **Switch tabs** — Click `script.py` in the tab bar
-7. **Toggle sidebar** — Use View > Toggle Sidebar (or press the menu button)
-8. **Get help** — Press `Ctrl+G` to see the full hotkey reference in the Messages pane
+1. **Open a real file** — Launch `scitano myfile.py`, or press `F3` inside the editor and type the path (Tab completes, `~` means home, Enter on a directory lists it)
+2. **Save a file** — Press `Ctrl+O` (writes to the current name), or File > Save As... and type a new path
+3. **Cut a line** — Click anywhere in a line, press `Ctrl+K` (text from cursor to EOL is killed; press again at EOL to join lines)
+4. **Paste it back** — Press `Ctrl+U` to yank the kill-ring
+5. **Undo** — Press `Ctrl+Z` (Redo is `Ctrl+Y`)
+6. **Build it** — Press `Ctrl+B` to save, compile and run the Rust file (runs in the background; the UI stays responsive)
+7. **Search & replace** — Select a word, press `Ctrl+W` to find the next occurrence; `Ctrl+\` replaces (search prompt, then replacement prompt)
+8. **Close safely** — Press `Ctrl+X` on a modified buffer: a Save & Close / Discard / Cancel strip appears instead of losing your work
+9. **Get help** — Press `Ctrl+G` to see the full hotkey reference in the Messages pane
+
+## Opening Files from a File Browser
+
+To edit a file by double-clicking it, install a desktop entry with `Exec=scitano %F`
+(see README.md "File browser integration") and set Scitano as a handler with
+`xdg-mime default scitano.desktop <mime-type>`. Every path passed on the command
+line opens in its own tab.
 
 ## Linting Support (optional)
 
@@ -145,7 +151,7 @@ The first `cargo build --release` downloads and compiles iced and its dependenci
 
 ## Binary Size
 
-With the release profile (LTO, strip, panic=abort), the binary is approximately 4-6 MB depending on the target platform.
+With the release profile (LTO, strip, panic=abort), the binary is approximately 12 MB (iced + wgpu + the portal dialog client).
 
 ## Next Steps
 

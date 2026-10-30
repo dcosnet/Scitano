@@ -1,39 +1,50 @@
-# Scitano 2.0
+# Scitano 2.1
 
 **Jeremy Anderson** — info@dcos.net
 https://git.dcos.net/dcosnet/scitano/
 
 A hotkey-first programmer's editor built in Rust on the iced GUI framework. Scitano combines the menu structure of SciTE, strict GNU nano hotkeys, and Geany-inspired sidebar and context features into a single unified editing environment with a VS Code Dark+ visual overhaul.
 
-![Scitano 2.0 screenshot](screenshot.png)
+![Scitano 2.1 screenshot](screenshot.png)
 
 ---
 
-## What's New in 2.0
+## What's New in 2.1
 
-- **VS Code Dark+ Visual Overhaul** — Complete theme rewrite matching the VS Code Dark+ color palette (#0F0F0F editor, #1E1E1E panels, #007ACC accent blue)
-- **Production QA Pass** — Five-discipline review (QA/SRE/SA/Admin/DevOps) with all findings resolved
-- **Data-Driven Architecture** — Nested if/else chains replaced with const lookup tables (SEI CERT/MISRA/POSIX compliant)
-- **Bounded Memory** — Chat log enforces 512 KB / 10,000 entry hard limits
-- **Shell-Injection Safe** — All build commands use argument vectors, no `format!()` shell strings
-- **Compiler Warning Clean** — Zero warnings on `cargo check` with targeted `#[allow(dead_code)]` only on future-ready API
-- **Clippy Lint Configuration** — `[lints.clippy]` section with 10 SEI CERT/MISRA-aligned warnings
-- **Release Profile** — LTO, codegen-units=1, strip=true, panic=abort for minimal binary size
+- **Nano-style file prompts, zero dialog dependencies** — Open, Save As, and ^R Insert use an in-app bottom prompt with Tab completion, `~` expansion, and directory browsing, exactly like GNU nano. No DBus, no portals, no GTK — Scitano's dependency tree contains none of them (iced's `auto-detect-theme` is disabled because it would pull dark-light/zbus)
+- **Command-line file opening** — `scitano file.rs [more files...]` opens files at startup, so Scitano can be set as a MIME handler in a file browser (double-click a file to edit it). Invalid arguments are reported on stderr; with files supplied the sample buffers are skipped
+- **Undo/Redo** — full-buffer history per tab (`^Z` / `^Y`), bounded to 200 snapshots / 10 MB, shared by every editing path including the kill-ring
+- **Unsaved-changes protection** — closing a modified tab or exiting with modified buffers shows a Save & Close / Discard / Cancel strip instead of silently destroying work
+- **Async build system** — Compile, Build & Run, Run, Lint, Aider model sync and spell check run on the task pool; the UI never freezes
+- **Working Word Wrap toggle** — the editor now actually switches between `Wrapping::Word` and `Wrapping::None`
+- **Strict-nano hotkey fix** — `^X` closes the tab; the text editor's native Cut binding on `Ctrl+X` is suppressed, so closing a buffer can no longer cut your selection
+- **Working Edit menu** — Delete/Duplicate/Transpose Line, Comment/Uncomment Line (per-language tokens), Increase/Decrease Indent, Upper/Lower Case, Insert Timestamp, Select All, Match Brace
+- **Find & Replace** — select text + `^W` finds the next occurrence (wraps); `F3` repeats; `^\` replaces all occurrences via a two-step prompt; `Replace Next` handles one at a time; `^_` jumps to a selected line number
+- **Real sessions** — File > Save Session writes open file paths to `~/.config/scitano/session.txt`; Load Session restores them
+- **Working bookmark navigation** — bookmarks toggle at the cursor line; Next/Prev Bookmark jump between them
+- **Clickable symbol tree** — clicking a symbol moves the cursor to its definition line
+- **Escape closes menus**; Alt+char no longer types into the buffer
+- **Honest stubs** — unimplemented menu items log `sys> '...' is not implemented yet.` instead of failing silently
+- **Clippy-clean** — zero warnings under the project's own SEI CERT/MISRA-aligned `[lints.clippy]` configuration, plus 16 unit tests covering the pure logic (log bounding, date math, find/replace, prompt editing, menu dispatch, CLI file opening)
+
+### Carried over from 2.0
+
+- VS Code Dark+ visual overhaul, data-driven menu/build tables, bounded chat log, argument-vector-only build commands.
 
 ---
 
 ## Features
 
-- **Strict Nano Hotkeys** — `^K`/`^U` kill-ring, `^O` writeout, `^X` exit, `^W` search, and more — all faithful to GNU nano behavior
-- **SciTE-Style Menus** — File, Edit, Search, View, Build, Tools, Syntax, Options, Help, and AI-Bridge menus across the top
-- **Geany-Inspired Sidebar** — Symbol tree auto-parses `fn`, `struct`, `impl`, `enum`, `trait`, `class`, `def`, `mod`, and `macro_rules!` definitions
-- **Multi-Tab Editing** — Multiple buffers with dirty indicators (`●`), right-click close, and `+` to create new tabs
+- **Strict Nano Hotkeys** — `^K`/`^U` kill-ring, `^O` writeout, `^X` exit, `^W` search, and more — faithful to GNU nano behavior
+- **SciTE-Style Menus** — File, Edit, Search, View, Build, Tools, Syntax, Options, Help, and AI menus across the top
+- **Geany-Inspired Sidebar** — Symbol tree auto-parses `fn`, `struct`, `impl`, `enum`, `trait`, `class`, `def`, `mod`, and `macro_rules!` definitions; click to jump
+- **Multi-Tab Editing** — Multiple buffers with dirty indicators (`●`), right-click close (with dirty check), and `+` to create new tabs
 - **Syntax Highlighting** — 50+ file extensions across 20+ languages with manual override via the Syntax menu
 - **Dual Highlight Tones** — CandyPop (Base16 Ocean) and Matte (Base16 Mocha) switchable from the View menu
-- **Bottom Panel** — Messages, Diagnostics, Build Logs, and AI Terminal panes with color-coded prefix output
+- **Bottom Panel** — Messages, Diagnostics, Build Logs, and AI Terminal panes with color-coded prefix output; toggleable via View
 - **Right-Click Context Menu** — Quick access to Save, Close, Build, Lint, Comment/Uncomment, and case transforms
-- **Build Integration** — Compile-only, build-and-run, run-only, and lint with output routed to the Build Logs pane
-- **AI Bridge** — Aider and Hermes/Odysseus integration points for AI-assisted editing
+- **Build Integration** — Compile-only, build-and-run, run-only, and lint with output routed to the Build Logs / Diagnostics panes
+- **AI Bridge** — Aider model discovery integration point for AI-assisted editing
 - **Structured Status Bar** — File name, dirty state, syntax, bookmark count, wrap mode, encoding, line endings
 - **Footer Hotkey Bar** — Persistent nano hotkey reference always visible at the bottom
 
@@ -47,6 +58,8 @@ A hotkey-first programmer's editor built in Rust on the iced GUI framework. Scit
 - A system display server (X11 or Wayland with XWayland)
 - For linting: `shellcheck`, `python3`, `gcc`/`g++`, `rustc`, `node` (as needed per language)
 
+There are **no DBus, portal, or GTK dependencies** — file dialogs are an in-app prompt.
+
 ### Build
 
 ```bash
@@ -55,10 +68,9 @@ cd scitano
 cargo build --release
 ```
 
-Or use the included build script:
+Or use the included build script (disables incremental compilation):
 
 ```bash
-chmod +x build.sh
 ./build.sh
 ```
 
@@ -67,10 +79,11 @@ The release binary will be at `target/release/scitano`.
 ### Run
 
 ```bash
-./target/release/scitano
+./target/release/scitano                 # sample buffers
+./target/release/scitano src/main.rs     # open specific files
 ```
 
-Scitano launches with two sample buffers (`hello.rs` and `script.py`) so you can start editing immediately.
+Command-line files are how file browsers launch Scitano when it is set as a MIME handler (double-click → edit). See "File browser integration" below.
 
 ### Install (system-wide)
 
@@ -80,11 +93,43 @@ cargo install --path .
 
 See [QUICKSTART.md](QUICKSTART.md) for detailed setup instructions.
 
+### File browser integration (MIME handler)
+
+To make "open with Scitano" (double-click) work in a file browser, install a
+desktop entry pointing at the binary with `%f`:
+
+```ini
+# ~/.local/share/applications/scitano.desktop
+[Desktop Entry]
+Type=Application
+Name=Scitano
+Exec=scitano %F
+Terminal=false
+Categories=Development;TextEditor;
+MimeType=text/plain;text/x-rust;text/x-python;text/x-csrc;text/x-c++src;
+```
+
+Then set Scitano as the default for a file type (`xdg-mime default scitano.desktop text/x-rust`)
+or use the file browser's "Open With" dialog. Every path passed on the command
+line is opened in its own tab; the first file is active.
+
+### The bottom prompt
+
+File operations use a GNU nano-style prompt above the footer bar:
+
+- `Enter` confirms; `Esc` cancels
+- `Tab` completes the path against the real filesystem (unique matches are
+  filled in; ambiguous matches show their common prefix and list options in
+  the Messages pane)
+- Typing a directory path and pressing `Enter` enters it and lists its contents
+- `~` expands to your home directory; Left/Right/Home/End edit the line;
+  `^V` pastes from the clipboard
+
 ---
 
 ## Hotkey Reference
 
-All hotkeys follow GNU nano conventions. `^` denotes `Ctrl`. Hotkeys are active when no text is selected and the editor has focus.
+All hotkeys follow GNU nano conventions. `^` denotes `Ctrl`.
 
 ### Core Nano Hotkeys
 
@@ -92,61 +137,61 @@ All hotkeys follow GNU nano conventions. `^` denotes `Ctrl`. Hotkeys are active 
 |-----|--------|-------------|
 | `^G` | Help | Display the quick-reference hotkey list in the Messages pane |
 | `^O` | WriteOut | Save the current buffer to disk |
-| `^X` | Exit | Close the current tab |
-| `^K` | Kill Line (Cut) | Kill text from cursor to end of line. Consecutive presses accumulate into the kill-ring: first press kills line content, second press (at EOL) kills the newline and joins with the next line, further presses continue accumulating. Any non-`^K` action resets the accumulation. |
-| `^U` | Unkill (Paste/Yank) | Insert the entire kill-ring at the cursor position. Cursor advances to the end of the pasted text. Resets the consecutive-kill flag. |
-| `^C` | Cursor Position | Display current buffer info in the Messages pane (line count, byte size, syntax, file path) |
-| `^W` | Where Is (Search) | Trigger search (opens Search menu) |
-| `^\` | Replace | Trigger find-and-replace |
-| `^_` | Go To Line | Display line count for the current buffer |
-| `^R` | Read File | Insert file at cursor (opens File menu) |
-| `^J` | Justify | Paragraph reflow |
-| `^T` | Spell Check | Requires system `aspell` |
+| `^X` | Exit | Close the current tab (prompts when modified) |
+| `^K` | Kill Line (Cut) | Kill text from cursor to end of line; consecutive presses accumulate into the kill-ring |
+| `^U` | Unkill (Paste) | Insert the entire kill-ring at the cursor |
+| `^C` | Cursor Position | Show buffer info in Messages; also copies the selection to the system clipboard |
+| `^W` | Where Is | Search for the selected text (wraps); with no selection, opens the Search menu |
+| `^_` | Go To Line | Select a line number, press `^_` to jump |
+| `^R` | Read File | Insert a file's contents at the cursor (file dialog) |
+| `^Z` | Undo | Undo the last edit |
+| `^Y` | Redo | Redo the last undone edit |
+| `^J` | Justify | Not implemented yet (logs) |
+| `^T` | Spell Check | Pipes the buffer through `aspell list` (requires system `aspell`) |
+| `^B` | Build & Run | Save, compile (if applicable) and run the current file |
+| `^L` | Lint | Lint the current file into the Diagnostics pane |
+| `^\` | Replace | Replace all occurrences: search prompt, then replacement prompt |
 
 ### Cursor Movement
 
 | Key | Action |
 |-----|--------|
-| `^A` | Move to start of current line |
+| `^A` | Select All (iced native) |
 | `^E` | Move to end of current line |
-| `^Y` | Page Up |
-| `^V` | Page Down |
 | `^D` | Delete character at cursor |
-| `^I` | Insert tab |
-
-### Build & Lint
-
-| Key | Action |
-|-----|--------|
-| `^B` | Build and run the current file |
-| `^L` | Lint syntax of the current file |
+| `^V` | Paste system clipboard (iced native) |
+| `Home`/`End`, `PageUp`/`PageDown`, arrows | Native editor motions |
 
 ### Function Keys
 
 | Key | Action |
 |-----|--------|
-| `F3` | Open file |
-| `F5` | Execute / run |
-| `F11` | Toggle full screen |
+| `F3` | Open Selected / open file dialog |
+| `F5` | Run the current file |
+| `Esc` | Close the open menu |
+| `F11` | Full screen — not supported by the current iced windowing API |
 
 ### Mouse
 
 | Action | Effect |
 |--------|--------|
-| Right-click on tab | Close that tab |
+| Click symbol in sidebar | Jump to the symbol's line |
+| Right-click on tab | Close that tab (prompts when modified) |
 | Right-click in editor | Open context menu (Save, Build, Lint, Comment, etc.) |
 
 ### Kill-Ring Behavior (^K / ^U)
 
 The kill-ring faithfully replicates GNU nano's cut/paste model:
 
-1. **Mid-line `^K`** — Kills all text from the cursor to the end of the current line (text only, not the line break). Cursor stays in place.
-2. **End-of-line `^K`** — Kills the newline character, joining the current line with the next. Cursor sits at the junction point.
-3. **Empty-line `^K`** — Same as end-of-line: removes the line by joining with the next.
-4. **Last-line `^K`** — No-op when the cursor is at the end of the final line; nothing to kill.
-5. **Consecutive `^K`** — Each subsequent press appends to the same kill-ring entry. For example, four presses on a 3-line block kill: line content, newline, next line content, newline — building `"line one\nline two\n"`.
-6. **`^U` (yank)** — Inserts the full kill-ring at the current cursor position and advances the cursor to the end of the inserted text. Resets the consecutive-kill flag.
-7. **Chain breaking** — Any action other than `^K` (typing, cursor movement, mouse click, etc.) resets the kill chain so the next `^K` starts a fresh kill-ring entry.
+1. **Mid-line `^K`** — kills text from the cursor to the end of the line. Cursor stays in place.
+2. **End-of-line `^K`** — kills the newline, joining with the next line.
+3. **Empty-line `^K`** — removes the line by joining with the next.
+4. **Last-line `^K`** — no-op at the end of the final line.
+5. **Consecutive `^K`** — each press appends to the same kill-ring entry.
+6. **`^U` (yank)** — inserts the full kill-ring and advances the cursor; resets the kill chain.
+7. **Chain breaking** — any non-`^K` action resets the accumulation.
+
+Kill and yank operations participate in undo/redo history.
 
 ---
 
@@ -155,35 +200,34 @@ The kill-ring faithfully replicates GNU nano's cut/paste model:
 ### File
 `New` · `Open (F3)` · `Open Selected` · `^O WriteOut (Save)` · `Save As...` · `^X Close Tab` · `Reload File` · `Save Session` · `Load Session` · `Print...` · `Exit App`
 
+Implemented: New, Open, Open Selected, WriteOut, Save As, Close Tab, Reload File, Save/Load Session, Exit App (with dirty check). `Print...` is a stub that logs.
+
 ### Edit
-`Undo (^Z)` · `Redo (^Y)` · `^K Kill Line (Cut)` · `^U Unkill (Paste)` · `^C Cur Pos` · `^A Select All` · `Delete Line` · `Duplicate Line` · `Transpose Line` · `Match Brace (^E)` · `Comment Line` · `Uncomment Line` · `Increase Indent` · `Decrease Indent`
+`Undo (^Z)` · `Redo (^Y)` · `^K Kill Line (Cut)` · `^U Unkill (Paste)` · `^C Cur Pos` · `^A Select All` · `Delete Line` · `Duplicate Line` · `Transpose Line` · `Match Brace` · `Comment Line` · `Uncomment Line` · `Increase Indent` · `Decrease Indent` — all implemented.
 
 ### Search
-`^W Where Is (Find)` · `Find Next (F3)` · `Find Previous (Shift+F3)` · `^\ Replace` · `Replace Next` · `Go To Line (^_)` · `Toggle Bookmark (^B)` · `Next Bookmark` · `Prev Bookmark` · `Clear All Bookmarks`
+`^W Where Is (Find)` · `Find Next (F3)` · `Find Previous (Shift+F3)` · `^\ Replace` · `Replace Next` · `Go To Line (^_)` · `Toggle Bookmark (^B)` · `Next Bookmark` · `Prev Bookmark` · `Clear All Bookmarks` — all implemented (search/replace are selection- and prompt-driven; bookmarks toggle at the cursor line and have no gutter rendering yet).
 
 ### View
-`Toggle Full Screen (F11)` · `Toggle Message Window` · `Toggle Sidebar` · `Toggle Line Numbers` · `Toggle Whitespace` · `Toggle Line Endings` · `Word Wrap` · `Toggle Syntax Tone` · `Fold All` · `Unfold All` · `Toggle Current Fold`
+`Toggle Message Window` · `Toggle Sidebar` · `Word Wrap` · `Toggle Syntax Tone` — implemented. `Toggle Full Screen (F11)`, `Toggle Line Numbers` (no gutter rendering yet), `Toggle Whitespace`, `Toggle Line Endings`, `Fold All`, `Unfold All`, `Toggle Current Fold` are stubs.
 
 ### Build
-`Compile` · `Build` · `^B Build & Run` · `Run (F5)` · `^L Lint Syntax` · `Stop Executing` · `Clear Output` · `Next Message` · `Previous Message`
+`Compile` · `Build` · `^B Build & Run` · `Run (F5)` · `^L Lint Syntax` · `Clear Output` — implemented (async). `Stop Executing`, `Next Message`, `Previous Message` are stubs.
 
 ### Tools
-`Run Command...` · `Run Lua Script (F5)`
+`Run Command...`, `Run Lua Script (F5)` — stubs.
 
 ### Syntax
-`Rust` · `Python` · `C/C++` · `Shell` · `JavaScript` · `TypeScript` · `Markdown` · `HTML` · `CSS` · `JSON` · `XML` · `YAML` · `Go` · `Ruby` · `PHP` · `Java` · `C#` · `SQL` · `Clear Override`
+Manual override for 18 languages plus `Clear Override` — implemented.
 
 ### Options
-`Global Properties` · `Open Abbreviations` · `User Properties` · `Local Properties`
+All four items are stubs (config file persistence is not wired).
 
 ### Help
-`^G Help` · `About`
+`^G Help` · `About` — implemented.
 
-### AI-Bridge
-`Sync Aider Models` · `Aider: Architect Mode` · `Aider: Code Review` · `Aider: Refactor Buffer` · `Hermes: Local Inference` · `Hermes: System Prompt` · `Odysseus: Crawl Context` · `Odysseus: Vector Sync`
-
-### Editor Context (right-click)
-`^O Save Buffer` · `^X Close Tab` · `^B Build File` · `^L Lint Syntax` · `Comment Selection` · `Uncomment Selection` · `Upper Case` · `Lower Case` · `Insert Timestamp`
+### AI
+`Sync Aider Models` — implemented (async probe of `aider --list-models ollama`). The remaining Aider/Hermes/Odysseus items log and switch to the AI Terminal pane.
 
 ---
 
@@ -213,22 +257,24 @@ Syntax highlighting is auto-detected by file extension. Manual override is avail
 | `Makefile` | Makefile | Nginx configs | Nginx |
 | `*.rc` files | Shell | Apache/`httpd` configs | Apache |
 
+Build & run support: Rust (`rustc` + run binary), C/C++ (`gcc`/`g++` + `-lm` for C), Python, Shell, JavaScript (Node), Go, Ruby, Lua, Perl. Compile/lint additionally covers the languages in the tables in `src/main.rs`. File paths travel as single argv entries — spaces in paths are safe.
+
 ---
 
 ## Project Structure
 
 ```
 scitano/
-├── Cargo.toml          # Package manifest (iced 0.13, edition 2021, GPLv2, rust-version 1.75)
+├── Cargo.toml          # Package manifest (iced 0.13, iced_core, rfd, edition 2021, GPLv2)
 ├── Cargo.lock          # Dependency lockfile
 ├── LICENSE             # GPLv2 full text
-├── build.sh            # Release build script with checks
+├── build.sh            # Release build script (CARGO_INCREMENTAL=0)
 ├── QUICKSTART.md       # Detailed setup and usage guide
 ├── screenshot.png      # Application screenshot
 ├── README.md           # This file
 └── src/
-    ├── main.rs         # Application entry point, UI layout, hotkey routing, state machine
-    ├── editor.rs       # EditorTab: buffer model, file I/O, syntax detection (table-driven), symbol parsing
+    ├── main.rs         # App state, menu/action dispatch, async build system, UI layout
+    ├── editor.rs       # EditorTab: buffer model, undo/redo, line ops, file I/O, symbol parsing
     ├── config.rs       # User configuration (tab width, wrap, auto-save) with validation
     └── theme.rs        # VS Code Dark+ palette, data-driven container/button style factories
 ```
@@ -237,15 +283,19 @@ scitano/
 
 ## Coding Standards Applied
 
-This codebase follows a multi-discipline production readiness review:
+- **SEI CERT** — Bounded memory (chat log, undo history), input validation, no shell construction, argument-vector-only commands, bounds-checked table access (`get`/`get_mut`)
+- **MISRA** — Data-driven dispatch tables instead of nested if/else, saturating/euclid arithmetic throughout
+- **Clippy-clean** — zero warnings under the project's 10-rule `[lints.clippy]` configuration
+- **Tested** — `cargo test` covers log bounding, civil-date math, find positions, and run-command resolution (spaces in paths)
 
-- **SEI CERT** — Bounded memory, input validation, no shell injection, argument-vector-only commands
-- **MISRA** — Data-driven dispatch tables instead of nested if/else, explicit loop bounds
-- **POSIX** — Clean exit paths, no undefined behavior, structured error propagation
-- **PEP 868** — Table-driven configuration, declarative over imperative
-- **Clippy** — 10 lint rules enforced: `unwrap_used`, `indexing_slicing`, `arithmetic_side_effects`, `cast_*`, `integer_division`, `manual_range_contains`
+## Known Limitations
 
----
+- Find is selection-driven (select text, press `^W`); there is no interactive search-query prompt yet. `^\` replace uses its own two-step prompt
+- Bookmarks toggle at the cursor line but have no gutter markers
+- Line numbers, code folding, and full screen are not available (iced 0.13 windowing/API limits)
+- Configuration is not persisted (`~/.config/scitano/config.toml` is future work); Options menu items are stubs
+- Timestamps are UTC (no timezone database dependency)
+- Session files store absolute paths, one per line, at `~/.config/scitano/session.txt`
 
 ## License
 

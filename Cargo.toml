@@ -1,8 +1,8 @@
 [package]
 name = "scitano"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
-description = "Scitano v2.0 Visual Overhaul - SciTE menus, strict Nano hotkeys, Geany features in Rust/iced"
+description = "Scitano v2.1 - SciTE menus, strict Nano hotkeys, Geany features in Rust/iced"
 license = "GPL-2.0-only"
 repository = "https://git.dcos.net/dcosnet/scitano/"
 rust-version = "1.75"
@@ -10,7 +10,13 @@ categories = ["text-editors", "development-tools"]
 keywords = ["editor", "nano", "scite", "iced", "text-editor"]
 
 [dependencies]
-iced = { version = "0.13", features = ["highlighter", "advanced"] }
+# Dependency policy: no DBus (zbus/dark-light/ashpd), no portal clients, no GTK.
+# `auto-detect-theme` is disabled because it pulls dark-light -> zbus; the app
+# theme is set explicitly. File dialogs are an in-app nano-style prompt.
+iced = { version = "0.13", default-features = false, features = [
+    "wgpu", "tiny-skia", "fira-sans", "highlighter", "advanced",
+] }
+iced_core = "0.13"
 
 [profile.release]
 opt-level = 3

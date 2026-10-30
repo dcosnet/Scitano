@@ -39,7 +39,7 @@ struct ContSpec {
     br: f32,
 }
 
-const CONTAINER_SPECS: &[(&str, ContSpec)] = &[
+const CONTAINER_SPECS: [(&str, ContSpec); 9] = [
     ("title_bar",     ContSpec { text: TEXT_SECONDARY, bg: BG_PANEL,   bc: BORDER_SUBTLE, bw: 1.0, br: 0.0 }),
     ("menu_bar_style", ContSpec { text: TEXT_PRIMARY,   bg: BG_PANEL,   bc: BORDER_SUBTLE, bw: 1.0, br: 0.0 }),
     ("panel_container", ContSpec { text: TEXT_PRIMARY,  bg: BG_PANEL,   bc: Color::TRANSPARENT, bw: 0.0, br: 0.0 }),
@@ -93,6 +93,16 @@ pub fn bottom_tab_bar(_: &Theme) -> container::Style {
 }
 pub fn bottom_content(_: &Theme) -> container::Style {
     make_container_style(&CONTAINER_SPECS[8].1)
+}
+
+/// Inverted block cursor for the bottom prompt bar.
+pub fn prompt_cursor(_: &Theme) -> container::Style {
+    container::Style {
+        text_color: Some(BG_EDITOR),
+        background: Some(Background::Color(TEXT_PRIMARY)),
+        border: Border::default(),
+        shadow: Shadow::default(),
+    }
 }
 
 // ── Button style factories ──
