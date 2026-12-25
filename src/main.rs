@@ -1,4 +1,4 @@
-// Scitano v2.1.0 -- Unified Editor Engine (Visual Overhaul)
+// Scitano v2.2.0 -- Unified Editor Engine (Visual Overhaul)
 // SciTE menus | Strict Nano hotkeys | Geany sidebar/context features
 
 use iced::widget::{
@@ -13,6 +13,8 @@ use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use iced::window::Mode;
 mod theme;
 mod config;
 mod editor;
@@ -184,6 +186,23 @@ enum PendingClose {
     ExitApp,
 }
 
+/// Spec for an externally-run process whose output streams into the
+/// Build Logs pane (Run, Build & Run, Run Command, Lua, Print).
+#[derive(Debug, Clone)]
+struct ProcessSpec {
+    program: String,
+    args: Vec<String>,
+    cwd: Option<PathBuf>,
+}
+
+/// The process currently managed by the process-runner subscription.
+/// `stop` is polled by the worker thread; Stop Executing sets it.
+struct ProcessJob {
+    id: u64,
+    spec: ProcessSpec,
+    stop: Arc<AtomicBool>,
+}
+
 /// What the bottom prompt bar is currently asking for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PromptKind {
@@ -197,6 +216,10 @@ enum PromptKind {
     ReplaceQuery,
     /// Second half of ^\ Replace: the replacement text
     ReplaceWith,
+    /// Tools > Run Command...: a shell line run in the file's directory
+    RunCommand,
+    /// Tools > Run Lua Script: path of a Lua script to run
+    RunLua,
 }
 
 impl PromptKind {
@@ -207,6 +230,8 @@ impl PromptKind {
             PromptKind::Insert => "File to Insert into Buffer: ",
             PromptKind::ReplaceQuery => "Search: ",
             PromptKind::ReplaceWith => "Replace with: ",
+            PromptKind::RunCommand => "Command: ",
+            PromptKind::RunLua => "Lua script: ",
         }
     }
 }
@@ -286,7 +311,6 @@ pub enum Message {
     // Async process results
     CompileFinished(ProcOutput),
     BuildCompiled(ProcOutput, BuildContext),
-    RunFinished(ProcOutput),
     LintFinished(ProcOutput),
     SpellFinished(ProcOutput),
     ModelsFetched(Vec<String>),
@@ -301,6 +325,10 @@ pub enum Message {
     ConfirmCloseCancel,
     // Navigation
     GotoLine(usize),
+    // Streaming process runner (Run, Build & Run's run step, Run Command,
+    // Lua, Print): one line of output, then completion. Keyed by run id.
+    ProcessLine(u64, String, bool),
+    ProcessDone(u64),
 }
 
 /// Run a subprocess to completion, capturing decoded output.
@@ -438,6 +466,12 @@ struct Scitano {
     prompt: Option<FilePrompt>,
     /// Query and replacement captured across the two-step ^\ Replace prompt.
     pending_replace: Option<(String, String)>,
+    /// Running streamed process, if any (Stop Executing kills it).
+    running: Option<ProcessJob>,
+    run_counter: u64,
+    /// Position in the diagnostics list for Next/Previous Message.
+    diagnostic_index: usize,
+    is_fullscreen: bool,
 }
 
 impl Default for Scitano {
@@ -458,7 +492,7 @@ impl Scitano {
             active_tab: 0,
             highlight_tone: HighlightTone::CandyPop,
             bottom_tab: BottomTab::Messages,
-            chat_log: vec!["sys> Scitano v2.1.0 initialized. Nano hotkeys active. Type ^G for help.".to_string()],
+            chat_log: vec!["sys> Scitano v2.2.0 initialized. Nano hotkeys active. Type ^G for help.".to_string()],
             aider_models: vec![],
             kill_ring: String::new(),
             last_action_was_kill: false,
@@ -468,9 +502,13 @@ impl Scitano {
             search_query: None,
             prompt: None,
             pending_replace: None,
+            running: None,
+            run_counter: 0,
+            diagnostic_index: 0,
+            is_fullscreen: false,
             tabs: vec![
                 editor::EditorTab::new("hello.rs",
-                    "fn main() {\n    println!(\"Hello from Scitano v2.1.0!\");\n}\n\nfn greet(name: &str) {\n    println!(\"Welcome, {}!\", name);\n}\n\nstruct Config {\n    verbose: bool,\n}\n\nimpl Config {\n    fn new() -> Self {\n        Self { verbose: false }\n    }\n}\n"),
+                    "fn main() {\n    println!(\"Hello from Scitano v2.2.0!\");\n}\n\nfn greet(name: &str) {\n    println!(\"Welcome, {}!\", name);\n}\n\nstruct Config {\n    verbose: bool,\n}\n\nimpl Config {\n    fn new() -> Self {\n        Self { verbose: false }\n    }\n}\n"),
                 editor::EditorTab::new("script.py",
                     "import os\nimport sys\n\ndef main():\n    print('Python works in Scitano!')\n    print(f'CWD: {os.getcwd()}')\n\nclass Runner:\n    def __init__(self):\n        self.ready = True\n\n    def run(self):\n        if self.ready:\n            main()\n\nif __name__ == '__main__':\n    Runner().run()\n"),
             ],
@@ -487,7 +525,9 @@ impl Scitano {
                 continue;
             }
             if !path.exists() {
-                eprintln!("scitano: {}: no such file", path.display());
+                // nano behavior: a missing file opens as an empty buffer
+                // that ^O writes to that path.
+                app.new_buffer_for(path);
                 continue;
             }
             app.open_path(path.clone());
@@ -961,10 +1001,11 @@ impl Scitano {
     /// Kick off the run step for an already-built context.
     fn spawn_run(&mut self, ctx: &BuildContext) -> Task<Message> {
         match Self::resolve_run_cmd(&ctx.syntax, std::path::Path::new(&ctx.path)) {
-            Some((bin, args)) => Task::perform(
-                async move { run_proc(&bin, &args) },
-                Message::RunFinished,
-            ),
+            Some((bin, args)) => {
+                let cwd = std::path::Path::new(&ctx.path).parent().map(|d| d.to_path_buf());
+                self.start_process("Run", &bin, args, cwd);
+                Task::none()
+            }
             None => {
                 self.log(format!("build> [FAIL] No runner for '{}'.", ctx.syntax));
                 Task::none()
@@ -1199,6 +1240,161 @@ impl Scitano {
         }
     }
 
+    // -- Ported from the 2.0 working line: process runner, diagnostics,
+    //    properties, printing, full screen ---------------------------
+
+    /// An empty tab bound to `path`, written on ^O (nano's behavior for a
+    /// file name that doesn't exist yet).
+    fn new_buffer_for(&mut self, path: &std::path::Path) {
+        let title = path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".into());
+        let mut tab = editor::EditorTab::new(&title, "");
+        tab.file_path = Some(path.to_path_buf());
+        self.tabs.push(tab);
+        self.active_tab = self.tabs.len().saturating_sub(1);
+        self.log(format!("sys> New file '{}' (written on ^O).", path.to_string_lossy()));
+    }
+
+    /// Parent directory of the active tab's file, for command cwd context.
+    fn active_tab_cwd(&self) -> Option<PathBuf> {
+        self.active_tab()
+            .and_then(|t| t.file_path.clone())
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    }
+
+    /// Register a process to run on a worker thread. Its output streams
+    /// into the Build Logs pane via the process subscription; Stop
+    /// Executing kills it through the shared flag. Starting a new process
+    /// stops the previous one.
+    fn start_process(&mut self, label: &str, program: &str, args: Vec<String>, cwd: Option<PathBuf>) {
+        if let Some(old) = self.running.take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        self.run_counter = self.run_counter.wrapping_add(1);
+        let id = self.run_counter;
+        self.log(format!("build> {}: {} {}", label, program, args.join(" ")));
+        self.running = Some(ProcessJob {
+            id,
+            spec: ProcessSpec { program: program.to_string(), args, cwd },
+            stop: Arc::new(AtomicBool::new(false)),
+        });
+        self.bottom_tab = BottomTab::BuildLogs;
+    }
+
+    fn stop_executing(&mut self) {
+        self.reset_kill();
+        match self.running.as_ref() {
+            Some(job) => {
+                job.stop.store(true, Ordering::Relaxed);
+                self.log("build> Stop requested; killing process...".into());
+            }
+            None => self.log("build> Nothing is running.".into()),
+        }
+    }
+
+    /// Cycle through logged diagnostics that carry a path:line:col
+    /// reference and jump to the matching file + line.
+    fn jump_diagnostic(&mut self, forward: bool) {
+        self.reset_kill();
+        let refs: Vec<(String, usize, usize)> = self.chat_log.iter()
+            .filter_map(|l| parse_diagnostic(l))
+            .collect();
+        if refs.is_empty() {
+            self.log("message> No diagnostics with file:line references.".into());
+            return;
+        }
+        let count = refs.len();
+        let next_index = if forward {
+            self.diagnostic_index.saturating_add(1)
+        } else {
+            self.diagnostic_index.saturating_add(count.saturating_sub(1))
+        };
+        self.diagnostic_index = next_index.rem_euclid(count);
+        let Some((path, line, col)) = refs.get(self.diagnostic_index).cloned() else {
+            return;
+        };
+
+        // Relative paths in compiler output are relative to the directory
+        // the build ran in: the active file's directory.
+        let resolved = {
+            let p = PathBuf::from(&path);
+            if p.is_absolute() { p } else {
+                self.active_tab_cwd().map(|d| d.join(&p)).unwrap_or(p)
+            }
+        };
+        // Switch to the tab if it is already open; otherwise load it.
+        let existing = self.tabs.iter().position(|t| {
+            t.file_path.as_ref().is_some_and(|fp| fp == &resolved || fp.ends_with(&path))
+        });
+        let tab_index = match existing {
+            Some(i) => i,
+            None => {
+                let before = self.tabs.len();
+                self.open_path(resolved);
+                if self.tabs.len() == before { return; }
+                self.tabs.len().saturating_sub(1)
+            }
+        };
+        self.active_tab = tab_index;
+        self.with_active_tab(|t| t.move_cursor_to(line.saturating_sub(1), col.saturating_sub(1)));
+        self.log(format!(
+            "message> Diagnostic {}/{}: {}:{}:{}",
+            self.diagnostic_index.saturating_add(1), count, path, line, col
+        ));
+    }
+
+    /// Open one of the SciTE-style properties files in a tab (an empty
+    /// buffer bound to the path when it doesn't exist yet).
+    fn open_properties(&mut self, which: &str) {
+        self.reset_kill();
+        let dir = scitano_config_dir();
+        let path = match which {
+            "User" => dir.join("SciTEUser.properties"),
+            "Global" => {
+                let system = std::path::Path::new("/etc/scitano/SciTEGlobal.properties");
+                if system.exists() { system.to_path_buf() } else { dir.join("SciTEGlobal.properties") }
+            }
+            "Local" => self.active_tab_cwd()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".SciTElocal.properties"),
+            _ => dir.join("abbreviations"),
+        };
+        self.log(format!("properties> {} properties: {}", which, path.display()));
+        if let Some(i) = self.tabs.iter().position(|t| t.file_path.as_ref() == Some(&path)) {
+            self.active_tab = i;
+        } else if path.exists() {
+            self.open_path(path);
+        } else {
+            if let Some(parent) = path.parent() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    self.log(format!("sys> [ERROR] {}: {}", parent.display(), e));
+                }
+            }
+            self.new_buffer_for(&path);
+        }
+    }
+
+    /// Print the active buffer through the system print queue (`lp`).
+    fn print_buffer(&mut self) {
+        self.reset_kill();
+        let Some(tab) = self.active_tab() else { return; };
+        let text = tab.content.text();
+        let title = tab.title.replace('/', "_");
+        let tmp = std::env::temp_dir().join(format!("scitano-print-{}-{}", std::process::id(), title));
+        match std::fs::write(&tmp, &text) {
+            Ok(()) => self.start_process("Print", "lp", vec![tmp.to_string_lossy().to_string()], None),
+            Err(e) => self.log(format!("sys> [ERROR] Print staging: {}", e)),
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) -> Task<Message> {
+        self.is_fullscreen = !self.is_fullscreen;
+        let mode = if self.is_fullscreen { Mode::Fullscreen } else { Mode::Windowed };
+        self.log(format!("view> Full screen: {}.", if self.is_fullscreen { "on" } else { "off" }));
+        iced::window::get_latest().and_then(move |id| iced::window::change_mode(id, mode))
+    }
+
     // -- Nano-style bottom prompts (no external dialog dependency) ----
 
     /// Open a path synchronously into a new tab.
@@ -1220,11 +1416,17 @@ impl Scitano {
 
     fn open_prompt(&mut self, kind: PromptKind, prefill: &str) {
         self.reset_kill();
-        if self.active_tab().is_none() && !matches!(kind, PromptKind::Open | PromptKind::SaveAs) {
+        if self.active_tab().is_none()
+            && !matches!(kind, PromptKind::Open | PromptKind::SaveAs | PromptKind::RunCommand | PromptKind::RunLua)
+        {
             return;
         }
-        self.log(format!("sys> {}: type the path, Tab completes, Enter confirms, Esc cancels.",
-            kind.label().trim_end_matches(": ")));
+        let hint = match kind {
+            PromptKind::RunCommand => "type a shell command (runs in the file's directory), Enter runs, Esc cancels",
+            PromptKind::ReplaceQuery | PromptKind::ReplaceWith => "type the text, Enter confirms, Esc cancels",
+            _ => "type the path, Tab completes, Enter confirms, Esc cancels",
+        };
+        self.log(format!("sys> {}: {}.", kind.label().trim_end_matches(": "), hint));
         self.bottom_tab = BottomTab::Messages;
         self.prompt = Some(FilePrompt::new(kind, prefill));
     }
@@ -1309,6 +1511,19 @@ impl Scitano {
                         count, query, raw));
                 }
             }
+            PromptKind::RunCommand => {
+                // Same trust level as Build: the user's own shell line, one
+                // `sh -c` argument vector, cwd = the active file's directory.
+                self.prompt = None;
+                let cwd = self.active_tab_cwd();
+                self.start_process("Run Command", "sh", vec!["-c".into(), raw], cwd);
+            }
+            PromptKind::RunLua => {
+                self.prompt = None;
+                let path = expand_tilde(&raw);
+                let cwd = self.active_tab_cwd();
+                self.start_process("Lua", "lua", vec![path], cwd);
+            }
             PromptKind::Open | PromptKind::Insert | PromptKind::SaveAs => {
                 let path = expand_tilde(&raw);
                 let pb = PathBuf::from(&path);
@@ -1357,7 +1572,8 @@ impl Scitano {
                             None => { self.prompt = None; }
                         }
                     }
-                    PromptKind::ReplaceQuery | PromptKind::ReplaceWith => unreachable!(),
+                    PromptKind::ReplaceQuery | PromptKind::ReplaceWith
+                    | PromptKind::RunCommand | PromptKind::RunLua => unreachable!(),
                 }
             }
         }
@@ -1367,6 +1583,9 @@ impl Scitano {
     /// parent directory. Lists matches in the Messages pane.
     fn prompt_complete(&mut self) {
         let Some(prompt) = self.prompt.as_ref() else { return; };
+        if matches!(prompt.kind, PromptKind::RunCommand | PromptKind::ReplaceQuery | PromptKind::ReplaceWith) {
+            return;
+        }
         let raw = prompt.input.clone();
         let (dir_part, prefix) = match raw.rfind('/') {
             Some(i) => (raw[..i.saturating_add(1)].to_string(), raw[i.saturating_add(1)..].to_string()),
@@ -1453,12 +1672,29 @@ impl Scitano {
         // sees events no widget captured), this sees every key press and
         // carries the produced text — required so the bottom prompt receives
         // properly cased input even while the buffer editor is focused.
-        iced::event::listen_with(|event, _status, _window| match event {
+        let keyboard = iced::event::listen_with(|event, _status, _window| match event {
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key, modifiers, text, ..
             }) => Some(Message::KeyboardEvent(key, modifiers, text.map(String::from))),
             _ => None,
-        })
+        });
+        // While a process runs, a dedicated worker thread streams its
+        // stdout/stderr lines through a channel keyed by run id. The async
+        // side only awaits a completion signal, so no executor thread ever
+        // blocks on child IO.
+        let Some(job) = &self.running else { return keyboard; };
+        let run_id = job.id;
+        let spec = job.spec.clone();
+        let stop = job.stop.clone();
+        let stream = iced::stream::channel(512, move |out| async move {
+            let (done_tx, done_rx) = iced::futures::channel::oneshot::channel::<()>();
+            std::thread::spawn(move || {
+                run_process_blocking(run_id, spec, stop, out);
+                let _ = done_tx.send(());
+            });
+            let _ = done_rx.await;
+        });
+        Subscription::batch([keyboard, Subscription::run_with_id(run_id, stream)])
     }
 
     // ── Update (message dispatcher) ────────────────────────────────
@@ -1481,7 +1717,16 @@ impl Scitano {
                 // Named keys first (F3/F5/Escape), regardless of modifiers.
                 if let Key::Named(named) = &key {
                     match named {
-                        key::Named::F3 => { self.open_selected(); }
+                        key::Named::F3 => {
+                            // Repeat the last search once there is one
+                            // (Shift+F3 backwards); otherwise Open Selected.
+                            if self.search_query.is_some() {
+                                self.find_again(!modifiers.shift());
+                            } else {
+                                self.open_selected();
+                            }
+                        }
+                        key::Named::F11 => return self.toggle_fullscreen(),
                         key::Named::F5 => return self.run_only(),
                         key::Named::Escape => { self.active_menu = None; return Task::none(); }
                         _ => {}
@@ -1581,7 +1826,6 @@ impl Scitano {
                 }
                 self.log("build> Build failed; skipping run.".into());
             }
-            Message::RunFinished(out) => { self.log_proc_output(&out); }
             Message::LintFinished(out) => {
                 let clean = out.success && out.stdout.is_empty() && out.stderr.is_empty();
                 self.log_proc_output(&out);
@@ -1654,6 +1898,17 @@ impl Scitano {
             Message::GotoLine(n) => {
                 self.with_active_tab(|tab| tab.move_cursor_to(n.saturating_sub(1), 0));
             }
+            Message::ProcessLine(id, line, is_err) => {
+                if self.running.as_ref().is_some_and(|j| j.id == id) {
+                    self.log(format!("{}> {}", if is_err { "err" } else { "out" }, line));
+                }
+            }
+            Message::ProcessDone(id) => {
+                if self.running.as_ref().is_some_and(|j| j.id == id) {
+                    self.running = None;
+                    self.log("build> Process finished.".into());
+                }
+            }
         }
         Task::none()
     }
@@ -1677,7 +1932,7 @@ impl Scitano {
             "Reload File" => self.reload_file(),
             "Save Session" => self.save_session(),
             "Load Session" => self.load_session(),
-            "Print..." => self.log("sys> 'Print...' is not implemented yet.".into()),
+            "Print..." => self.print_buffer(),
             "Exit App" => {
                 if self.tabs.iter().any(|t| t.is_dirty) {
                     self.pending_close = Some(PendingClose::ExitApp);
@@ -1747,9 +2002,7 @@ impl Scitano {
             "Prev Bookmark" => self.goto_bookmark(false),
             "Clear All Bookmarks" => self.clear_bookmarks(),
             // View operations
-            "Toggle Full Screen (F11)" => {
-                self.log("sys> 'Toggle Full Screen (F11)' is not implemented yet (unsupported by the current iced windowing API).".into());
-            }
+            "Toggle Full Screen (F11)" => return self.toggle_fullscreen(),
             "Toggle Message Window" => {
                 self.show_message_window = !self.show_message_window;
                 self.log(format!("view> Message window: {}.", yn(self.show_message_window)));
@@ -1779,17 +2032,22 @@ impl Scitano {
             "Build" | "^B Build & Run" | "^B Build File" => return self.build_and_run(),
             "Run (F5)" => return self.run_only(),
             "^L Lint Syntax" => return self.lint_syntax(),
-            "Stop Executing" => self.log("sys> Stop Executing: no cancellable process in progress.".into()),
+            "Stop Executing" => self.stop_executing(),
             "Clear Output" => {
                 self.chat_log.clear();
                 self.log("sys> Output cleared.".into());
             }
-            "Next Message" | "Previous Message" => {
-                self.log(format!("sys> '{}' is not implemented yet.", act));
-            }
+            "Next Message" => self.jump_diagnostic(true),
+            "Previous Message" => self.jump_diagnostic(false),
             // Tools
-            "Run Command..." | "Run Lua Script (F5)" => {
-                self.log(format!("sys> '{}' is not implemented yet.", act));
+            "Run Command..." => self.open_prompt(PromptKind::RunCommand, ""),
+            "Run Lua Script (F5)" => {
+                let prefill = self.active_tab()
+                    .filter(|t| t.get_syntax() == "lua")
+                    .and_then(|t| t.file_path.as_ref())
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                self.open_prompt(PromptKind::RunLua, &prefill);
             }
             // Syntax override (data-driven lookup)
             a if SYNTAX_OVERRIDE_ACTIONS.contains(&a) => {
@@ -1801,10 +2059,10 @@ impl Scitano {
                 self.log("syntax> Override cleared.".into());
             }
             // Options
-            "Global Properties" | "Open Abbreviations" | "User Properties"
-            | "Local Properties" => {
-                self.log(format!("sys> '{}' is not implemented yet (config files not wired).", act));
-            }
+            "Global Properties" => self.open_properties("Global"),
+            "User Properties" => self.open_properties("User"),
+            "Local Properties" => self.open_properties("Local"),
+            "Open Abbreviations" => self.open_properties("Abbreviations"),
             // AI operations
             "Sync Aider Models" => {
                 self.log("ai> Probing Ollama/Aider...".into());
@@ -1820,7 +2078,7 @@ impl Scitano {
             }
             // About
             "About" => {
-                self.log("sys> Jeremy Anderson info@dcos.net Scitano version 2.1 https://git.dcos.net/dcosnet/scitano".into());
+                self.log("sys> Jeremy Anderson info@dcos.net Scitano version 2.2 https://git.dcos.net/dcosnet/scitano".into());
                 self.bottom_tab = BottomTab::Messages;
             }
             // Anything unhandled gets honest feedback instead of silence.
@@ -1838,10 +2096,10 @@ impl Scitano {
         // ── Title bar ────────────────────────────────────────────
         let title_bar = container(
             row![
-                text("Scitano 2.1 \u{2014} https://git.dcos.net/dcosnet/scitano/")
+                text("Scitano 2.2 \u{2014} https://git.dcos.net/dcosnet/scitano/")
                     .size(11).color(theme::TEXT_SECONDARY).font(Font::MONOSPACE),
                 Space::with_width(Length::Fill),
-                text("Scitano v2.1.0").size(10).color(theme::TEXT_DIM).font(Font::MONOSPACE),
+                text("Scitano v2.2.0").size(10).color(theme::TEXT_DIM).font(Font::MONOSPACE),
             ].align_y(iced::Alignment::Center),
         ).style(theme::title_bar).width(Length::Fill).padding([4, 10]);
 
@@ -2204,13 +2462,165 @@ fn spell_check(text: &str) -> std::io::Result<ProcOutput> {
     })
 }
 
+/// Per-user config directory (`$XDG_CONFIG_HOME/scitano`, else
+/// `~/.config/scitano`).
+fn scitano_config_dir() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config")
+        });
+    base.join("scitano")
+}
+
+/// Extract (path, line, col) from a compiler/linter log line. Handles
+/// `path:line:col:` (gcc/rustc-short) and `--> path:line:col` (rustc
+/// full) forms, after the pane's `xxx> ` prefix.
+fn parse_diagnostic(line: &str) -> Option<(String, usize, usize)> {
+    let body = line.split_once("> ").map(|(_, b)| b).unwrap_or(line);
+    let body = body.trim_start().trim_start_matches("-->").trim();
+    let (path, rest) = body.split_once(':')?;
+    let path = path.trim();
+    if path.is_empty() || path.contains(' ') {
+        return None;
+    }
+    let mut fields = rest.split(':');
+    let line_no = fields.next()?.trim().parse::<usize>().ok()?;
+    if line_no == 0 {
+        return None;
+    }
+    let col = fields.next()
+        .and_then(|c| c.trim().parse::<usize>().ok())
+        .unwrap_or(1);
+    Some((path.to_string(), line_no, col.max(1)))
+}
+
+/// Blocking process worker executed on a dedicated OS thread. Streams
+/// stdout/stderr lines into the UI channel; `stop` kills the child.
+/// SEI CERT: argv-vector execution, no shell (Run Command passes its own
+/// `sh -c`).
+fn run_process_blocking(
+    run_id: u64,
+    spec: ProcessSpec,
+    stop: Arc<AtomicBool>,
+    mut out: iced::futures::channel::mpsc::Sender<Message>,
+) {
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+
+    let mut cmd = Command::new(&spec.program);
+    cmd.args(&spec.args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = &spec.cwd {
+        cmd.current_dir(dir);
+    }
+
+    match cmd.spawn() {
+        Ok(mut child) => {
+            let (tx, rx) = std::sync::mpsc::channel::<(String, bool)>();
+            if let Some(so) = child.stdout.take() {
+                let tx_out = tx.clone();
+                std::thread::spawn(move || {
+                    for line in BufReader::new(so).lines().map_while(Result::ok) {
+                        let _ = tx_out.send((line, false));
+                    }
+                });
+            }
+            if let Some(se) = child.stderr.take() {
+                let tx_err = tx.clone();
+                std::thread::spawn(move || {
+                    for line in BufReader::new(se).lines().map_while(Result::ok) {
+                        let _ = tx_err.send((line, true));
+                    }
+                });
+            }
+            drop(tx);
+
+            let mut killed = false;
+            loop {
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok((line, is_err)) => {
+                        let _ = out.try_send(Message::ProcessLine(run_id, line, is_err));
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if !killed && stop.load(Ordering::Relaxed) {
+                    let _ = child.kill();
+                    killed = true;
+                }
+            }
+            // Reap the child so it never lingers as a zombie.
+            let status = child.wait();
+            let msg = match status {
+                Ok(st) if killed => format!("build> Process killed ({}).", st),
+                Ok(st) => format!("build> Process exited: {}", st),
+                Err(e) => format!("build> wait: {}", e),
+            };
+            let _ = out.try_send(Message::ProcessLine(run_id, msg, false));
+        }
+        Err(e) => {
+            let _ = out.try_send(Message::ProcessLine(
+                run_id,
+                format!("sys> [ERROR] {}: {}", spec.program, e),
+                true,
+            ));
+        }
+    }
+    let _ = out.try_send(Message::ProcessDone(run_id));
+}
+
+const CLI_USAGE: &str = "\
+USAGE:
+    scitano [OPTIONS] [FILE]...
+
+ARGS:
+    <FILE>...    File(s) to open, one per tab. A missing file opens as an
+                 empty buffer written on ^O save (nano behavior).
+
+OPTIONS:
+    -h, --help       Print this help and exit
+    -V, --version    Print version and exit
+";
+
+/// Split command-line arguments into files to open. `--help`/`--version`
+/// print and exit before the GUI starts; unknown `-` options are warned
+/// about and skipped so a misconfigured launcher still opens the editor.
+/// A lone `--` ends option parsing.
+fn files_from_args(args: impl IntoIterator<Item = String>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut options_done = false;
+    for arg in args {
+        if !options_done {
+            match arg.as_str() {
+                "-h" | "--help" => {
+                    println!("scitano {}\n\n{}", env!("CARGO_PKG_VERSION"), CLI_USAGE);
+                    std::process::exit(0);
+                }
+                "-V" | "--version" => {
+                    println!("scitano {}", env!("CARGO_PKG_VERSION"));
+                    std::process::exit(0);
+                }
+                "--" => { options_done = true; continue; }
+                a if a.starts_with('-') && a.len() > 1 => {
+                    eprintln!("scitano: ignoring unknown option '{}'", a);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        files.push(PathBuf::from(expand_tilde(&arg)));
+    }
+    files
+}
+
 pub fn main() -> iced::Result {
     // Command-line files: `scitano [options] file...` (also used when a file
     // browser launches scitano as a MIME handler with %f).
-    let cli_paths: Vec<PathBuf> = std::env::args().skip(1)
-        .map(|arg| PathBuf::from(expand_tilde(&arg)))
-        .collect();
-    iced::application("Scitano 2.1 - https://git.dcos.net/dcosnet/scitano/", Scitano::update, Scitano::view)
+    let cli_paths: Vec<PathBuf> = files_from_args(std::env::args().skip(1));
+    iced::application("Scitano 2.2 - https://git.dcos.net/dcosnet/scitano/", Scitano::update, Scitano::view)
         .theme(|_| Theme::Dark)
         .subscription(Scitano::subscription)
         .run_with(move || (Scitano::with_cli_files(&cli_paths), Task::none()))
@@ -2305,21 +2715,11 @@ mod tests {
     /// Items allowed to respond with the "'...' is not implemented yet."
     /// stub message. Everything else in the menus must be genuinely wired.
     const KNOWN_STUBS: &[&str] = &[
-        "Print...",
-        "Toggle Full Screen (F11)",
         "Toggle Whitespace",
         "Toggle Line Endings",
         "Fold All",
         "Unfold All",
         "Toggle Current Fold",
-        "Next Message",
-        "Previous Message",
-        "Run Command...",
-        "Run Lua Script (F5)",
-        "Global Properties",
-        "Open Abbreviations",
-        "User Properties",
-        "Local Properties",
     ];
 
     fn all_menu_items() -> Vec<&'static str> {
@@ -2472,12 +2872,112 @@ mod tests {
         assert_eq!(app.tabs[0].file_path, Some(a));
         assert!(!app.tabs[0].is_dirty);
 
-        // Invalid args degrade to a single empty buffer.
+        // A missing file opens as an empty buffer bound to that path
+        // (nano behavior: ^O creates it).
         let missing = dir.join("missing.rs");
-        let app = Scitano::with_cli_files(&[missing]);
+        let app = Scitano::with_cli_files(&[missing.clone()]);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].title, "missing.rs");
+        assert_eq!(app.tabs[0].file_path, Some(missing.clone()));
+        assert!(app.tabs[0].content.text().trim().is_empty());
+        assert!(!missing.exists(), "opening must not create the file");
+
+        // A directory argument degrades to a single empty buffer.
+        let app = Scitano::with_cli_files(&[dir.clone()]);
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.tabs[0].title, "Untitled-1");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cli_args_split_options_from_files() {
+        let files = files_from_args(["a.rs", "--bogus", "--", "-weird-name", "b.py"].map(String::from));
+        assert_eq!(files, vec![PathBuf::from("a.rs"), PathBuf::from("-weird-name"), PathBuf::from("b.py")]);
+    }
+
+    #[test]
+    fn parse_diagnostic_handles_gcc_and_rustc_forms() {
+        assert_eq!(parse_diagnostic("err> src/main.rs:12:5: error: x"),
+                   Some(("src/main.rs".into(), 12, 5)));
+        assert_eq!(parse_diagnostic("err>   --> src/lib.rs:3:9"),
+                   Some(("src/lib.rs".into(), 3, 9)));
+        assert_eq!(parse_diagnostic("out> hello.c:7: warning"),
+                   Some(("hello.c".into(), 7, 1)));
+        assert_eq!(parse_diagnostic("sys> Opened 'x'."), None);
+        assert_eq!(parse_diagnostic("err> a b:1:1"), None);
+        assert_eq!(parse_diagnostic("err> f.rs:0:1"), None);
+    }
+
+    #[test]
+    fn next_message_jumps_to_logged_diagnostic() {
+        let dir = std::env::temp_dir().join(format!("scitano_diag_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("prog.c");
+        std::fs::write(&f, "int main(void) {\n  return x;\n}\n").unwrap();
+        let mut app = Scitano::with_cli_files(&[f.clone()]);
+        app.log(format!("err> {}:2:10: error: 'x' undeclared", f.display()));
+        app.jump_diagnostic(true);
+        assert_eq!(app.tabs[app.active_tab].file_path, Some(f.clone()));
+        assert_eq!(app.tabs[app.active_tab].content.cursor_position(), (1, 9));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn process_worker_streams_lines_and_honors_stop() {
+        use iced::futures::channel::mpsc;
+        // Streams both pipes, then reports completion.
+        let (tx, mut rx) = mpsc::channel::<Message>(64);
+        let spec = ProcessSpec {
+            program: "sh".into(),
+            args: vec!["-c".into(), "echo one; echo two >&2".into()],
+            cwd: None,
+        };
+        run_process_blocking(1, spec, Arc::new(AtomicBool::new(false)), tx);
+        let mut lines = Vec::new();
+        let mut done = false;
+        while let Ok(m) = rx.try_recv() {
+            match m {
+                Message::ProcessLine(1, l, err) => lines.push((l, err)),
+                Message::ProcessDone(1) => done = true,
+                _ => {}
+            }
+        }
+        assert!(done);
+        assert!(lines.contains(&("one".to_string(), false)));
+        assert!(lines.contains(&("two".to_string(), true)));
+
+        // A pre-set stop flag kills a long-running child promptly.
+        let (tx, mut rx) = mpsc::channel::<Message>(64);
+        let spec = ProcessSpec { program: "sleep".into(), args: vec!["30".into()], cwd: None };
+        let started = std::time::Instant::now();
+        run_process_blocking(2, spec, Arc::new(AtomicBool::new(true)), tx);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let mut killed = false;
+        while let Ok(m) = rx.try_recv() {
+            if let Message::ProcessLine(2, l, _) = m { killed |= l.contains("killed"); }
+        }
+        assert!(killed);
+    }
+
+    #[test]
+    fn run_command_prompt_registers_a_stoppable_process() {
+        let mut app = Scitano::default();
+        app.open_prompt(PromptKind::RunCommand, "");
+        if let Some(p) = app.prompt.as_mut() { p.insert_str("echo hi"); }
+        app.prompt_confirm();
+        assert!(app.prompt.is_none());
+        let job = app.running.as_ref().expect("process registered");
+        assert_eq!(job.spec.program, "sh");
+        assert_eq!(job.spec.args, vec!["-c".to_string(), "echo hi".to_string()]);
+        let id = job.id;
+        let stop = job.stop.clone();
+        app.stop_executing();
+        assert!(stop.load(Ordering::Relaxed));
+        // Output from a superseded run id is ignored; completion clears it.
+        let _ = app.update(Message::ProcessDone(id.wrapping_add(7)));
+        assert!(app.running.is_some());
+        let _ = app.update(Message::ProcessDone(id));
+        assert!(app.running.is_none());
     }
 
     #[test]

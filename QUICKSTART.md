@@ -1,4 +1,4 @@
-# Scitano 2.0 — Quickstart Guide
+# Scitano 2.2 — Quickstart Guide
 
 ## System Requirements
 
@@ -66,9 +66,23 @@ This places `scitano` in `~/.cargo/bin/` (ensure it's in your `$PATH`).
 
 # If installed system-wide
 scitano
+
+# Open files directly (shell or double-click from a file manager)
+scitano notes.txt
+scitano src/main.rs src/editor.rs   # multiple files, one per tab
 ```
 
-Scitano opens with two sample buffers (`hello.rs` and `script.py`) pre-loaded.
+Scitano opens with two sample buffers (`hello.rs` and `script.py`) pre-loaded when launched with no arguments. With file arguments it opens those files as tabs bound to their on-disk paths, so `Ctrl+O` saves back to the same file. A missing file opens as an empty buffer that is created on first save (nano behavior). Flags: `-h/--help`, `-V/--version`.
+
+### Set as the system default text editor (mime association)
+
+```bash
+cp scitano.desktop ~/.local/share/applications/
+update-desktop-database ~/.local/share/applications/
+xdg-mime default scitano.desktop text/plain
+```
+
+After this, double-clicking a `.txt` file in any file manager opens it in Scitano.
 
 ## First 60 Seconds
 
@@ -82,12 +96,22 @@ Scitano opens with two sample buffers (`hello.rs` and `script.py`) pre-loaded.
 8. **Close safely** — Press `Ctrl+X` on a modified buffer: a Save & Close / Discard / Cancel strip appears instead of losing your work
 9. **Get help** — Press `Ctrl+G` to see the full hotkey reference in the Messages pane
 
-## Opening Files from a File Browser
+## The Nano Prompt Bar
 
-To edit a file by double-clicking it, install a desktop entry with `Exec=scitano %F`
-(see README.md "File browser integration") and set Scitano as a handler with
-`xdg-mime default scitano.desktop <mime-type>`. Every path passed on the command
-line opens in its own tab.
+File, replace and tool actions open a one-line prompt above the footer bar, just like nano:
+
+| Action | Trigger | Prompt |
+|--------|---------|--------|
+| Open a file | File > Open (or F3 with no search active) | `File Name to Open:` |
+| Save As | File > Save As... | `File Name to Write:` |
+| Insert file | `Ctrl+R` | `File to Insert into Buffer:` |
+| Replace | `Ctrl+\` | `Search:` then `Replace with:` |
+| Run a shell command | Tools > Run Command... | `Command:` |
+| Run a Lua script | Tools > Run Lua Script | `Lua script:` |
+
+Search (`Ctrl+W`) and Go To Line (`Ctrl+_`) work on the selection instead: select the text or line number, then press the key. F3 repeats the last search.
+
+**Tab** completes paths, `~` expands to your home directory. **Enter** confirms, **Esc** cancels. Run Command, Lua and Print output streams into Build Logs; Build > Stop Executing kills a running process, and Build > Next/Previous Message jumps to compiler errors.
 
 ## Linting Support (optional)
 
