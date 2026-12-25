@@ -1,13 +1,27 @@
-# Scitano 2.1
+# Scitano 2.2
 
 **Jeremy Anderson** — info@dcos.net
 https://git.dcos.net/dcosnet/scitano/
 
 A hotkey-first programmer's editor built in Rust on the iced GUI framework. Scitano combines the menu structure of SciTE, strict GNU nano hotkeys, and Geany-inspired sidebar and context features into a single unified editing environment with a VS Code Dark+ visual overhaul.
 
-![Scitano 2.1 screenshot](screenshot.png)
+![Scitano 2.2 screenshot](screenshot.png)
 
 ---
+
+## What's New in 2.2
+
+2.2 merges the 2.0 working line that was developed alongside 2.1, keeping 2.1's dependency policy (no DBus, portals or GTK).
+
+- **Streaming runs with Stop** — Run (F5), the run step of Build & Run, Run Command, Lua scripts and Print stream their output line by line into Build Logs on a worker thread; Build > Stop Executing kills the process
+- **Error navigation** — Build > Next/Previous Message walks the `path:line:col` diagnostics in the log (gcc and rustc forms) and jumps there, opening the file if needed
+- **Tools** — Run Command... (a shell line run in the file's directory) and Run Lua Script (`lua`, prefilled with the current `.lua` file) use the bottom prompt
+- **Options** — Global / User / Local Properties and Abbreviations open SciTE-style properties files in a tab (`~/.config/scitano/`, `/etc/scitano/SciTEGlobal.properties` if present, `.SciTElocal.properties` beside the file); missing files open as new buffers
+- **Print...** — prints the buffer through `lp`
+- **Full screen** — View > Toggle Full Screen and `F11` now work
+- **F3** — repeats the last search once there is one (Shift+F3 backwards), otherwise Open Selected
+- **nano-style missing files** — `scitano newfile.txt` opens an empty buffer that `^O` creates; `-h/--help` and `-V/--version`
+- **Desktop entry** — `scitano.desktop` ships with the source (`Exec=scitano %F`)
 
 ## What's New in 2.1
 
@@ -95,18 +109,11 @@ See [QUICKSTART.md](QUICKSTART.md) for detailed setup instructions.
 
 ### File browser integration (MIME handler)
 
-To make "open with Scitano" (double-click) work in a file browser, install a
-desktop entry pointing at the binary with `%f`:
+To make "open with Scitano" (double-click) work in a file browser, install the
+desktop entry that ships with the source (`Exec=scitano %F`):
 
-```ini
-# ~/.local/share/applications/scitano.desktop
-[Desktop Entry]
-Type=Application
-Name=Scitano
-Exec=scitano %F
-Terminal=false
-Categories=Development;TextEditor;
-MimeType=text/plain;text/x-rust;text/x-python;text/x-csrc;text/x-c++src;
+```bash
+cp scitano.desktop ~/.local/share/applications/
 ```
 
 Then set Scitano as the default for a file type (`xdg-mime default scitano.desktop text/x-rust`)
@@ -166,10 +173,10 @@ All hotkeys follow GNU nano conventions. `^` denotes `Ctrl`.
 
 | Key | Action |
 |-----|--------|
-| `F3` | Open Selected / open file dialog |
-| `F5` | Run the current file |
+| `F3` | Repeat the last search (Shift+F3 backwards); with no search yet, Open Selected / open file prompt |
+| `F5` | Run the current file (output streams into Build Logs; Build > Stop Executing kills it) |
 | `Esc` | Close the open menu |
-| `F11` | Full screen — not supported by the current iced windowing API |
+| `F11` | Toggle full screen |
 
 ### Mouse
 
@@ -200,7 +207,7 @@ Kill and yank operations participate in undo/redo history.
 ### File
 `New` · `Open (F3)` · `Open Selected` · `^O WriteOut (Save)` · `Save As...` · `^X Close Tab` · `Reload File` · `Save Session` · `Load Session` · `Print...` · `Exit App`
 
-Implemented: New, Open, Open Selected, WriteOut, Save As, Close Tab, Reload File, Save/Load Session, Exit App (with dirty check). `Print...` is a stub that logs.
+Implemented: New, Open, Open Selected, WriteOut, Save As, Close Tab, Reload File, Save/Load Session, Exit App (with dirty check). `Print...` prints through `lp`.
 
 ### Edit
 `Undo (^Z)` · `Redo (^Y)` · `^K Kill Line (Cut)` · `^U Unkill (Paste)` · `^C Cur Pos` · `^A Select All` · `Delete Line` · `Duplicate Line` · `Transpose Line` · `Match Brace` · `Comment Line` · `Uncomment Line` · `Increase Indent` · `Decrease Indent` — all implemented.
@@ -209,19 +216,19 @@ Implemented: New, Open, Open Selected, WriteOut, Save As, Close Tab, Reload File
 `^W Where Is (Find)` · `Find Next (F3)` · `Find Previous (Shift+F3)` · `^\ Replace` · `Replace Next` · `Go To Line (^_)` · `Toggle Bookmark (^B)` · `Next Bookmark` · `Prev Bookmark` · `Clear All Bookmarks` — all implemented (search/replace are selection- and prompt-driven; bookmarks toggle at the cursor line and have no gutter rendering yet).
 
 ### View
-`Toggle Message Window` · `Toggle Sidebar` · `Word Wrap` · `Toggle Syntax Tone` — implemented. `Toggle Full Screen (F11)`, `Toggle Line Numbers` (no gutter rendering yet), `Toggle Whitespace`, `Toggle Line Endings`, `Fold All`, `Unfold All`, `Toggle Current Fold` are stubs.
+`Toggle Full Screen (F11)` · `Toggle Message Window` · `Toggle Sidebar` · `Word Wrap` · `Toggle Syntax Tone` — implemented. `Toggle Line Numbers` (no gutter rendering yet), `Toggle Whitespace`, `Toggle Line Endings`, `Fold All`, `Unfold All`, `Toggle Current Fold` are stubs.
 
 ### Build
-`Compile` · `Build` · `^B Build & Run` · `Run (F5)` · `^L Lint Syntax` · `Clear Output` — implemented (async). `Stop Executing`, `Next Message`, `Previous Message` are stubs.
+`Compile` · `Build` · `^B Build & Run` · `Run (F5)` · `^L Lint Syntax` · `Stop Executing` · `Clear Output` · `Next Message` · `Previous Message` — implemented. Compile and Lint run asynchronously; runs stream their output and can be stopped.
 
 ### Tools
-`Run Command...`, `Run Lua Script (F5)` — stubs.
+`Run Command...` (shell line, runs in the file's directory), `Run Lua Script (F5)` (runs `lua` on a script path) — implemented, output streams into Build Logs.
 
 ### Syntax
 Manual override for 18 languages plus `Clear Override` — implemented.
 
 ### Options
-All four items are stubs (config file persistence is not wired).
+All four items open their properties file in a tab for editing. Scitano does not yet read settings from them.
 
 ### Help
 `^G Help` · `About` — implemented.
@@ -265,8 +272,8 @@ Build & run support: Rust (`rustc` + run binary), C/C++ (`gcc`/`g++` + `-lm` for
 
 ```
 scitano/
-├── Cargo.toml          # Package manifest (iced 0.13, iced_core, rfd, edition 2021, GPLv2)
-├── Cargo.lock          # Dependency lockfile
+├── Cargo.toml          # Package manifest (iced 0.13, iced_core, edition 2021, GPLv2)
+├── scitano.desktop     # Desktop entry for MIME association (Exec=scitano %F)
 ├── LICENSE             # GPLv2 full text
 ├── build.sh            # Release build script (CARGO_INCREMENTAL=0)
 ├── QUICKSTART.md       # Detailed setup and usage guide
@@ -292,8 +299,8 @@ scitano/
 
 - Find is selection-driven (select text, press `^W`); there is no interactive search-query prompt yet. `^\` replace uses its own two-step prompt
 - Bookmarks toggle at the cursor line but have no gutter markers
-- Line numbers, code folding, and full screen are not available (iced 0.13 windowing/API limits)
-- Configuration is not persisted (`~/.config/scitano/config.toml` is future work); Options menu items are stubs
+- Line numbers and code folding are not available (iced 0.13 text_editor limits)
+- Configuration is not persisted (`~/.config/scitano/config.toml` is future work); the Options menu opens properties files for editing but their settings are not applied yet
 - Timestamps are UTC (no timezone database dependency)
 - Session files store absolute paths, one per line, at `~/.config/scitano/session.txt`
 
