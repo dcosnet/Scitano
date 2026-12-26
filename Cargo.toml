@@ -1,10 +1,10 @@
 [package]
 name = "scitano"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 description = "Scitano v2.2 - SciTE menus, strict Nano hotkeys, Geany features in Rust/iced"
 license = "GPL-2.0-only"
-repository = "https://git.dcos.net/dcosnet/scitano/"
+repository = "https://github.com/dcosnet/Scitano"
 rust-version = "1.75"
 categories = ["text-editors", "development-tools"]
 keywords = ["editor", "nano", "scite", "iced", "text-editor"]
@@ -17,6 +17,9 @@ iced = { version = "0.13", default-features = false, features = [
     "wgpu", "tiny-skia", "fira-sans", "highlighter", "advanced",
 ] }
 iced_core = "0.13"
+# Editor widget (src/code_editor): display columns and cursor steps.
+unicode-width = "0.2"
+unicode-segmentation = "1"
 
 [profile.release]
 opt-level = 3

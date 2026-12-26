@@ -1,14 +1,14 @@
-// Scitano v2.2.0 -- Unified Editor Engine (Visual Overhaul)
+// Scitano v2.3.0 -- Unified Editor Engine (Visual Overhaul)
 // SciTE menus | Strict Nano hotkeys | Geany sidebar/context features
 
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, text, text_editor, Space,
+    button, column, container, mouse_area, row, scrollable, text, Space,
 };
-use iced::widget::text_editor::{Action, Binding, Edit};
+use iced::widget::text_editor::Binding;
+use code_editor::{Action, Edit};
 use iced::{Color, Element, Length, Task, Theme, Font, Subscription};
 use iced::keyboard::{Key, Modifiers, key};
 use iced::highlighter::Theme as HighlighterTheme;
-use iced_core::text::Wrapping;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::path::PathBuf;
@@ -18,6 +18,10 @@ use iced::window::Mode;
 mod theme;
 mod config;
 mod editor;
+mod code_editor;
+
+/// Fill width for ^J Justify (nano's default).
+const JUSTIFY_WIDTH: usize = 72;
 
 // ── Menu structure (data-driven, no match-arm sprawl) ────────────────
 
@@ -33,7 +37,7 @@ const MENUS: &[MenuDef] = &[
     MenuDef { name: "Build", items: &["Compile","Build","^B Build & Run","Run (F5)","-","^L Lint Syntax","-","Stop Executing","Clear Output","-","Next Message","Previous Message"] },
     MenuDef { name: "Tools", items: &["Run Command...","Run Lua Script (F5)"] },
     MenuDef { name: "Syntax", items: &["Rust","Python","C/C++","Shell","JavaScript","TypeScript","Markdown","HTML","CSS","JSON","XML","YAML","Go","Ruby","PHP","Java","C#","SQL","Clear Override"] },
-    MenuDef { name: "Options", items: &["Global Properties","Open Abbreviations","User Properties","Local Properties"] },
+    MenuDef { name: "Options", items: &["Global Properties","Open Abbreviations","User Properties","Local Properties","-","Convert Line Endings"] },
     MenuDef { name: "Help", items: &["^G Help","About"] },
     MenuDef { name: "AI", items: &["Sync Aider Models","Aider: Architect Mode","Aider: Code Review","Aider: Refactor Buffer","Hermes: Local Inference","Hermes: System Prompt","Odysseus: Crawl Context","Odysseus: Vector Sync"] },
 ];
@@ -300,7 +304,7 @@ pub enum Message {
     TabSelected(usize),
     CloseTab(usize),
     BottomTabSelected(BottomTab),
-    EditorAction(text_editor::Action),
+    EditorAction(code_editor::Action),
     EditorRightClick,
     /// Raw key press with modifiers and the produced text (case/shift
     /// applied). The text is what the bottom prompt must insert.
@@ -492,7 +496,7 @@ impl Scitano {
             active_tab: 0,
             highlight_tone: HighlightTone::CandyPop,
             bottom_tab: BottomTab::Messages,
-            chat_log: vec!["sys> Scitano v2.2.0 initialized. Nano hotkeys active. Type ^G for help.".to_string()],
+            chat_log: vec!["sys> Scitano v2.3.0 initialized. Nano hotkeys active. Type ^G for help.".to_string()],
             aider_models: vec![],
             kill_ring: String::new(),
             last_action_was_kill: false,
@@ -508,7 +512,7 @@ impl Scitano {
             is_fullscreen: false,
             tabs: vec![
                 editor::EditorTab::new("hello.rs",
-                    "fn main() {\n    println!(\"Hello from Scitano v2.2.0!\");\n}\n\nfn greet(name: &str) {\n    println!(\"Welcome, {}!\", name);\n}\n\nstruct Config {\n    verbose: bool,\n}\n\nimpl Config {\n    fn new() -> Self {\n        Self { verbose: false }\n    }\n}\n"),
+                    "fn main() {\n    println!(\"Hello from Scitano v2.3.0!\");\n}\n\nfn greet(name: &str) {\n    println!(\"Welcome, {}!\", name);\n}\n\nstruct Config {\n    verbose: bool,\n}\n\nimpl Config {\n    fn new() -> Self {\n        Self { verbose: false }\n    }\n}\n"),
                 editor::EditorTab::new("script.py",
                     "import os\nimport sys\n\ndef main():\n    print('Python works in Scitano!')\n    print(f'CWD: {os.getcwd()}')\n\nclass Runner:\n    def __init__(self):\n        self.ready = True\n\n    def run(self):\n        if self.ready:\n            main()\n\nif __name__ == '__main__':\n    Runner().run()\n"),
             ],
@@ -655,10 +659,8 @@ impl Scitano {
     //   3. At end of last line     -> no-op
     //   4. Consecutive ^K presses  -> append into the same kill-ring entry
     //
-    // NOTE: iced 0.13.x does not re-export the Cursor enum from text_editor,
-    // so we cannot set the cursor position directly; Edit::Delete actions keep
-    // the cursor in place naturally. cosmic-text cursor columns are byte
-    // offsets constrained to char boundaries, which the slicing below relies on.
+    // Cursor columns are byte offsets on char boundaries, which the slicing
+    // below relies on.
     //
     fn nano_kill_line(&mut self) {
         if self.tabs.is_empty() { self.reset_kill(); return; }
@@ -682,8 +684,9 @@ impl Scitano {
                 Some(rest) => rest.to_string(),
                 None => { self.reset_kill(); return; }
             };
-            let count = killed.chars().count();
-            tab.edit_repeated(Action::Edit(Edit::Delete), count);
+            // Select to the line end and delete it: one undo step.
+            tab.edit(Action::Select(code_editor::Motion::End));
+            tab.edit(Action::Edit(Edit::Delete));
         } else if cur_line < lines.len().saturating_sub(1) {
             killed = "\n".to_string();
             tab.edit(Action::Edit(Edit::Delete));
@@ -830,9 +833,15 @@ impl Scitano {
         self.open_prompt(PromptKind::Insert, "");
     }
 
+    /// ^J Justify: reflow the current paragraph to 72 columns (nano's
+    /// default fill width).
     fn nano_justify(&mut self) {
         self.reset_kill();
-        self.log("sys> [^J] Justify: paragraph reflow is not implemented yet.".into());
+        match self.with_active_tab(|t| t.justify(JUSTIFY_WIDTH)) {
+            Some(true) => self.log("sys> [^J] Paragraph justified.".into()),
+            Some(false) => self.log("sys> [^J] Cursor is not in a paragraph.".into()),
+            None => {}
+        }
     }
 
     /// ^T Spell: pipe the buffer through `aspell list` asynchronously.
@@ -1752,7 +1761,7 @@ impl Scitano {
                             }); }
                             "e" | "E" => { self.with_active_tab(|tab| {
                                 tab.content.perform(Action::Move(
-                                    iced::widget::text_editor::Motion::End));
+                                    code_editor::Motion::End));
                             }); }
                             "z" | "Z" => self.nano_undo(),
                             "y" | "Y" => self.nano_redo(),
@@ -2013,8 +2022,7 @@ impl Scitano {
             }
             "Toggle Line Numbers" => {
                 self.config.show_line_numbers = !self.config.show_line_numbers;
-                self.log(format!("view> Line numbers: {} (rendering not implemented yet).",
-                    yn(self.config.show_line_numbers)));
+                self.log(format!("view> Line numbers: {}.", yn(self.config.show_line_numbers)));
             }
             "Word Wrap" => {
                 self.config.word_wrap = !self.config.word_wrap;
@@ -2023,9 +2031,45 @@ impl Scitano {
             "Toggle Syntax Tone" => {
                 self.highlight_tone = self.highlight_tone.toggle();
             }
-            "Toggle Whitespace" | "Toggle Line Endings" | "Fold All" | "Unfold All"
-            | "Toggle Current Fold" => {
-                self.log(format!("sys> '{}' is not implemented yet.", act));
+            "Toggle Whitespace" => {
+                self.config.show_whitespace = !self.config.show_whitespace;
+                self.log(format!("view> Whitespace: {}.", yn(self.config.show_whitespace)));
+            }
+            "Toggle Line Endings" => {
+                self.config.show_line_endings = !self.config.show_line_endings;
+                let kind = match self.active_tab() {
+                    Some(t) if t.content.uses_crlf() => "CRLF",
+                    Some(_) => "LF",
+                    None => "-",
+                };
+                self.log(format!("view> Line endings: {} (this buffer: {kind}).",
+                    yn(self.config.show_line_endings)));
+            }
+            "Convert Line Endings" => {
+                let to = self.with_active_tab(|t| {
+                    let crlf = !t.content.uses_crlf();
+                    t.content.set_crlf(crlf);
+                    t.is_dirty = true;
+                    if crlf { "CRLF" } else { "LF" }
+                });
+                match to {
+                    Some(kind) => self.log(format!("sys> Line endings set to {kind}; written on the next save.")),
+                    None => self.log("sys> No buffer open.".into()),
+                }
+            }
+            "Fold All" => {
+                let n = self.with_active_tab(|t| t.content.fold_all()).unwrap_or(0);
+                self.log(format!("view> Folded {n} region(s)."));
+            }
+            "Unfold All" => {
+                self.with_active_tab(|t| t.content.unfold_all());
+                self.log("view> All folds open.".into());
+            }
+            "Toggle Current Fold" => {
+                match self.with_active_tab(|t| t.content.toggle_fold_at_cursor()).flatten() {
+                    Some(h) => self.log(format!("view> Toggled fold at line {}.", h.saturating_add(1))),
+                    None => self.log("view> No fold region at the cursor.".into()),
+                }
             }
             // Build operations
             "Compile" => return self.compile_only(),
@@ -2078,10 +2122,11 @@ impl Scitano {
             }
             // About
             "About" => {
-                self.log("sys> Jeremy Anderson info@dcos.net Scitano version 2.2 https://git.dcos.net/dcosnet/scitano".into());
+                self.log("sys> Jeremy Anderson info@dcos.net Scitano version 2.3 https://github.com/dcosnet/Scitano".into());
                 self.bottom_tab = BottomTab::Messages;
             }
-            // Anything unhandled gets honest feedback instead of silence.
+            // A menu label with no handler (a typo in MENUS) is reported
+            // instead of doing nothing; the menu sweep test keeps it unused.
             _ => {
                 self.log(format!("sys> '{}' is not implemented yet.", act));
             }
@@ -2096,10 +2141,10 @@ impl Scitano {
         // ── Title bar ────────────────────────────────────────────
         let title_bar = container(
             row![
-                text("Scitano 2.2 \u{2014} https://git.dcos.net/dcosnet/scitano/")
+                text("Scitano 2.3 \u{2014} https://github.com/dcosnet/Scitano")
                     .size(11).color(theme::TEXT_SECONDARY).font(Font::MONOSPACE),
                 Space::with_width(Length::Fill),
-                text("Scitano v2.2.0").size(10).color(theme::TEXT_DIM).font(Font::MONOSPACE),
+                text("Scitano v2.3.0").size(10).color(theme::TEXT_DIM).font(Font::MONOSPACE),
             ].align_y(iced::Alignment::Center),
         ).style(theme::title_bar).width(Length::Fill).padding([4, 10]);
 
@@ -2237,13 +2282,11 @@ impl Scitano {
             }
             Some(tab) => {
                 let syn = tab.get_syntax();
-                let wrapping = if self.config.word_wrap {
-                    Wrapping::Word
-                } else {
-                    Wrapping::None
-                };
-                let ed = text_editor(&tab.content)
-                    .wrapping(wrapping)
+                let ed = code_editor::code_editor(&tab.content)
+                    .wrap(self.config.word_wrap)
+                    .line_numbers(self.config.show_line_numbers)
+                    .whitespace(self.config.show_whitespace)
+                    .line_endings(self.config.show_line_endings)
                     .highlight(syn, self.highlight_tone.to_iced_theme())
                     .on_action(Message::EditorAction);
                 // While the bottom prompt is open it owns the keyboard: the
@@ -2271,9 +2314,7 @@ impl Scitano {
                         Binding::from_key_press(kp)
                     })
                 };
-                let ed = ed
-                    .font(Font::MONOSPACE)
-                    .height(Length::Fill);
+                let ed = ed.font(Font::MONOSPACE);
                 container(mouse_area(ed).on_right_press(Message::EditorRightClick))
                     .style(theme::app_container)
                     .width(Length::Fill).height(Length::Fill)
@@ -2380,7 +2421,7 @@ impl Scitano {
                 Space::with_width(Length::Fill),
                 text(if self.config.word_wrap { "Wrap" } else { "nowrap" })
                     .size(10).font(Font::MONOSPACE).color(theme::TEXT_MUTED),
-                text("  |  UTF-8  |  LF")
+                text(if t.content.uses_crlf() { "  |  UTF-8  |  CRLF" } else { "  |  UTF-8  |  LF" })
                     .size(10).font(Font::MONOSPACE).color(theme::TEXT_MUTED),
             ].into(),
         }
@@ -2620,7 +2661,7 @@ pub fn main() -> iced::Result {
     // Command-line files: `scitano [options] file...` (also used when a file
     // browser launches scitano as a MIME handler with %f).
     let cli_paths: Vec<PathBuf> = files_from_args(std::env::args().skip(1));
-    iced::application("Scitano 2.2 - https://git.dcos.net/dcosnet/scitano/", Scitano::update, Scitano::view)
+    iced::application("Scitano 2.3 - https://github.com/dcosnet/Scitano", Scitano::update, Scitano::view)
         .theme(|_| Theme::Dark)
         .subscription(Scitano::subscription)
         .run_with(move || (Scitano::with_cli_files(&cli_paths), Task::none()))
@@ -2712,16 +2753,6 @@ mod tests {
         assert!(args2.is_empty());
     }
 
-    /// Items allowed to respond with the "'...' is not implemented yet."
-    /// stub message. Everything else in the menus must be genuinely wired.
-    const KNOWN_STUBS: &[&str] = &[
-        "Toggle Whitespace",
-        "Toggle Line Endings",
-        "Fold All",
-        "Unfold All",
-        "Toggle Current Fold",
-    ];
-
     fn all_menu_items() -> Vec<&'static str> {
         MENUS.iter()
             .chain(std::iter::once(&CONTEXT_MENU))
@@ -2769,18 +2800,14 @@ mod tests {
     }
 
     #[test]
-    fn menu_items_are_either_wired_or_known_stubs() {
+    fn every_menu_item_has_a_handler() {
         for item in all_menu_items() {
             if item == "Exit App" { continue; }
             let mut app = sweep_app();
             let _ = app.dispatch_action(item);
-            let stub_pattern = format!("'{}' is not implemented yet", item);
-            let hit = app.chat_log.iter().any(|l| l.contains(&stub_pattern));
-            if KNOWN_STUBS.contains(&item) {
-                assert!(hit, "'{}' should log the stub message, got: {:?}", item, app.chat_log);
-            } else {
-                assert!(!hit, "'{}' unexpectedly logs the stub message: {:?}", item, app.chat_log);
-            }
+            let unhandled = format!("'{}' is not implemented yet", item);
+            assert!(!app.chat_log.iter().any(|l| l.contains(&unhandled)),
+                "'{}' has no handler: {:?}", item, app.chat_log);
         }
         cleanup_sweep_files();
     }
@@ -3042,5 +3069,106 @@ mod tests {
         let text = app.tabs[0].content.text();
         assert!(text.contains("FN main()"), "replaced: {}", &text[..40]);
         assert!(!text.contains("\nfn "));
+    }
+
+    #[test]
+    fn justify_reflows_the_paragraph_under_the_cursor() {
+        let words = "one two three four five six seven eight nine ten";
+        let text = format!("head\n\n{words}\n{words}\n\ntail\n");
+        let mut tab = editor::EditorTab::new("t.txt", &text);
+        tab.move_cursor_to(2, 0);
+        assert!(tab.justify(30));
+        let out = tab.content.text();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.first().copied(), Some("head"));
+        assert_eq!(lines.last().copied(), Some("tail"));
+        assert!(lines.iter().all(|l| l.chars().count() <= 30), "{lines:?}");
+        let joined: Vec<&str> = lines.iter().skip(2).take_while(|l| !l.is_empty())
+            .flat_map(|l| l.split_whitespace()).collect();
+        assert_eq!(joined.len(), 20, "no words lost: {lines:?}");
+        assert!(out.ends_with("\n\ntail\n"));
+        // One undo step brings the original back.
+        assert!(tab.undo());
+        assert_eq!(tab.content.text(), text);
+        // A blank line is not a paragraph.
+        tab.move_cursor_to(1, 0);
+        assert!(!tab.justify(30));
+    }
+
+    #[test]
+    fn justify_keeps_indentation() {
+        let mut tab = editor::EditorTab::new("t.txt", "  - alpha beta gamma\n    delta epsilon zeta\n");
+        tab.move_cursor_to(0, 0);
+        assert!(tab.justify(16));
+        assert_eq!(tab.content.text(), "  - alpha beta\n    gamma delta\n    epsilon zeta\n");
+    }
+
+    #[test]
+    fn line_operations_are_undoable() {
+        let mut tab = editor::EditorTab::new("t.txt", "a\nb\nc\n");
+        tab.move_cursor_to(1, 0);
+        tab.delete_line();
+        assert_eq!(tab.content.text(), "a\nc\n");
+        assert!(tab.undo());
+        assert_eq!(tab.content.text(), "a\nb\nc\n");
+        tab.duplicate_line();
+        assert!(tab.undo());
+        assert_eq!(tab.content.text(), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn crlf_file_saves_as_crlf() {
+        let dir = std::env::temp_dir().join(format!("scitano-crlf-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("dos.txt");
+        let _ = std::fs::write(&path, "one\r\ntwo\r\n");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut tab = editor::EditorTab::new("dos.txt", &text);
+        tab.file_path = Some(path.clone());
+        tab.move_cursor_to(1, 3);
+        tab.edit(Action::Edit(Edit::Insert('!')));
+        assert!(tab.save().is_ok());
+        assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), "one\r\ntwo!\r\n");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn move_cursor_to_ignores_folds_and_wrap() {
+        let mut tab = editor::EditorTab::new("t.rs", "fn a() {\n    x\n    y\n}\nz\n");
+        let _ = tab.content.fold_all();
+        tab.move_cursor_to(2, 2);
+        assert_eq!(tab.content.cursor_position(), (2, 2), "cursor lands inside the fold");
+        assert!(!tab.content.is_folded(0), "and the fold opens");
+    }
+
+    #[test]
+    fn fold_and_view_menu_items_change_state() {
+        let mut app = Scitano::default();
+        app.tabs.clear();
+        app.tabs.push(editor::EditorTab::new("t.rs", "fn a() {\n    x\n}\n"));
+        app.active_tab = 0;
+        let _ = app.dispatch_action("Fold All");
+        assert!(app.active_tab().is_some_and(|t| t.content.is_folded(0)));
+        let _ = app.dispatch_action("Unfold All");
+        assert!(app.active_tab().is_some_and(|t| !t.content.is_folded(0)));
+        let ws = app.config.show_whitespace;
+        let _ = app.dispatch_action("Toggle Whitespace");
+        assert_ne!(ws, app.config.show_whitespace);
+        let _ = app.dispatch_action("Convert Line Endings");
+        assert!(app.active_tab().is_some_and(|t| t.content.uses_crlf() && t.is_dirty));
+    }
+
+    #[test]
+    fn kill_line_stops_at_the_line_end_with_combining_marks() {
+        let mut app = Scitano::default();
+        app.tabs.clear();
+        app.tabs.push(editor::EditorTab::new("t.txt", "cafe\u{301} ok\nnext\n"));
+        app.active_tab = 0;
+        app.nano_kill_line();
+        assert_eq!(app.active_tab().map(|t| t.content.text()).unwrap_or_default(), "\nnext\n");
+        assert_eq!(app.kill_ring, "cafe\u{301} ok");
+        assert!(app.with_active_tab(|t| t.undo()).unwrap_or(false));
+        assert_eq!(app.active_tab().map(|t| t.content.text()).unwrap_or_default(), "cafe\u{301} ok\nnext\n");
     }
 }
