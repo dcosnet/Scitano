@@ -1,4 +1,4 @@
-use iced::widget::text_editor::{self, Action, Edit, Motion};
+use crate::code_editor::{self, Action, Edit, Motion};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -87,7 +87,7 @@ const INDENT_WIDTH: usize = 4;
 
 pub struct EditorTab {
     pub title: String,
-    pub content: text_editor::Content,
+    pub content: code_editor::Content,
     pub is_dirty: bool,
     pub file_path: Option<PathBuf>,
     pub override_syntax: Option<String>,
@@ -103,7 +103,7 @@ impl EditorTab {
     pub fn new(title: &str, initial_text: &str) -> Self {
         let mut tab = Self {
             title: title.to_string(),
-            content: text_editor::Content::with_text(initial_text),
+            content: code_editor::Content::with_text(initial_text),
             is_dirty: false,
             file_path: None,
             override_syntax: None,
@@ -153,18 +153,6 @@ impl EditorTab {
         }
     }
 
-    /// Perform `action` `count` times as a single undoable edit
-    /// (used by ^K, which deletes the rest of a line one char at a time).
-    pub fn edit_repeated(&mut self, action: Action, count: usize) {
-        if count == 0 { return; }
-        self.snapshot();
-        for _ in 0..count {
-            self.content.perform(action.clone());
-        }
-        self.is_dirty = true;
-        self.parse_symbols();
-    }
-
     /// Undo the last edit. Returns true if a change was applied.
     pub fn undo(&mut self) -> bool {
         match self.undo_stack.pop() {
@@ -193,35 +181,10 @@ impl EditorTab {
         }
     }
 
-    /// Replace the whole buffer, restoring the cursor to its previous
-    /// (line, column) as closely as the Move actions allow.
-    ///
-    /// NOTE: iced 0.13 exposes no way to set the cursor position directly,
-    /// so we rebuild the Content and re-derive the position with Move
-    /// actions. The column is best-effort for lines that shrink.
+    /// Replace the whole buffer in place. The cursor keeps its (line,
+    /// column) as far as the new text allows; folds and the CRLF mode stay.
     pub fn set_text(&mut self, new_text: String) {
-        let (line, col) = self.content.cursor_position();
-        let old_text = self.content.text();
-        // Byte column → char column within that line (col is a byte offset
-        // on a char boundary, enforced by cosmic-text).
-        let char_col = old_text.lines()
-            .nth(line)
-            .map(|l| {
-                let end = col.min(l.len());
-                match l.get(..end) {
-                    Some(prefix) => prefix.chars().count(),
-                    None => 0,
-                }
-            })
-            .unwrap_or(0);
-
-        self.content = text_editor::Content::with_text(&new_text);
-        for _ in 0..line {
-            self.content.perform(Action::Move(Motion::Down));
-        }
-        for _ in 0..char_col {
-            self.content.perform(Action::Move(Motion::Right));
-        }
+        self.content.set_text(&new_text);
     }
 
     /// Cursor line index (0-based).
@@ -230,7 +193,8 @@ impl EditorTab {
     }
 
     /// Apply a transformation to the buffer's lines, preserving the trailing
-    /// newline and restoring the cursor best-effort. Marks dirty.
+    /// newline and the cursor's (line, column). Records one undo step and
+    /// marks the buffer dirty when the text changes.
     fn map_lines<F>(&mut self, f: F)
     where
         F: FnOnce(Vec<String>) -> Vec<String>,
@@ -243,6 +207,11 @@ impl EditorTab {
         }
         let lines = f(lines);
         let new_text = lines.join("\n") + if had_trailing_nl { "\n" } else { "" };
+        if new_text == text {
+            return;
+        }
+        // One undo step per line operation.
+        self.snapshot();
         self.set_text(new_text);
         self.is_dirty = true;
         self.parse_symbols();
@@ -471,20 +440,54 @@ impl EditorTab {
     /// Move the cursor to the given (line, char_column), clamped to the
     /// buffer. Line 0-based, column char-based.
     pub fn move_cursor_to(&mut self, target_line: usize, target_col: usize) {
-        let (cur_line, _) = self.content.cursor_position();
-        if target_line < cur_line {
-            for _ in 0..cur_line.saturating_sub(target_line) {
-                self.content.perform(Action::Move(Motion::Up));
-            }
-        } else if target_line > cur_line {
-            for _ in 0..target_line.saturating_sub(cur_line) {
-                self.content.perform(Action::Move(Motion::Down));
-            }
+        let byte_col = self
+            .content
+            .line(target_line)
+            .map(|l| l.char_indices().nth(target_col).map_or(l.len(), |(b, _)| b))
+            .unwrap_or(0);
+        self.content.set_cursor(target_line, byte_col);
+    }
+
+    /// ^J Justify: reflow the paragraph around the cursor (the run of
+    /// non-blank lines) to `width` columns, nano style. The first line's
+    /// indentation is kept for the first line, the second line's for the
+    /// rest. Returns false when the cursor is on a blank line.
+    pub fn justify(&mut self, width: usize) -> bool {
+        let line = self.cursor_line();
+        let text = self.content.text();
+        let lines: Vec<&str> = text.split('\n').collect();
+        let blank = |i: usize| lines.get(i).map_or(true, |l| l.trim().is_empty());
+        if blank(line) {
+            return false;
         }
-        self.content.perform(Action::Move(Motion::Home));
-        for _ in 0..target_col {
-            self.content.perform(Action::Move(Motion::Right));
+        let mut start = line;
+        while start > 0 && !blank(start.saturating_sub(1)) {
+            start = start.saturating_sub(1);
         }
+        let mut end = line;
+        while !blank(end.saturating_add(1)) && end.saturating_add(1) < lines.len() {
+            end = end.saturating_add(1);
+        }
+        let para = lines.get(start..=end).unwrap_or(&[]);
+        let indent = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').collect::<String>();
+        let first_indent = para.first().map(|l| indent(l)).unwrap_or_default();
+        let rest_indent = para.get(1).map(|l| indent(l)).unwrap_or_else(|| first_indent.clone());
+        let reflowed = reflow(para, &first_indent, &rest_indent, width);
+        if reflowed.iter().map(String::as_str).eq(para.iter().copied()) {
+            // Already justified: put the cursor at the paragraph end, as nano does.
+            self.move_cursor_to(end, usize::MAX);
+            return true;
+        }
+        let new_end = start.saturating_add(reflowed.len()).saturating_sub(1);
+        self.map_lines(move |mut all| {
+            let stop = end.saturating_add(1).min(all.len());
+            if start < stop {
+                all.splice(start..stop, reflowed);
+            }
+            all
+        });
+        self.move_cursor_to(new_end, usize::MAX);
+        true
     }
 
     // ── Persistence ──────────────────────────────────────────────────
@@ -523,7 +526,8 @@ impl EditorTab {
             .file_path
             .clone()
             .unwrap_or_else(|| PathBuf::from(&self.title));
-        let text = self.content.text();
+        // The buffer's own line endings: a CRLF file stays CRLF.
+        let text = self.content.text_for_disk();
         fs::write(&path, text)?;
         self.is_dirty = false;
         self.file_path = Some(path.clone());
@@ -532,7 +536,7 @@ impl EditorTab {
 
     pub fn save_as(&mut self, new_path: &str) -> Result<String, std::io::Error> {
         let path = PathBuf::from(new_path);
-        let text = self.content.text();
+        let text = self.content.text_for_disk();
         fs::write(&path, text)?;
         self.is_dirty = false;
         self.file_path = Some(path.clone());
@@ -551,7 +555,10 @@ impl EditorTab {
             .ok_or_else(|| "No file path. Save first (^O).".to_string())?;
         let text = fs::read_to_string(&path)
             .map_err(|e| format!("Reload failed: {}", e))?;
-        self.set_text(text);
+        // Re-detect the line endings from the file as it is now.
+        let (line, col) = self.content.cursor_position();
+        self.content = code_editor::Content::with_text(&text);
+        self.content.set_cursor(line, col);
         self.is_dirty = false;
         self.parse_symbols();
         Ok(())
@@ -617,4 +624,28 @@ pub fn char_col_of(line: &[char], byte_col: usize) -> usize {
         count = count.saturating_add(1);
     }
     count
+}
+
+/// Fill `para`'s words into lines of at most `width` display columns
+/// (a word longer than the width gets a line of its own).
+fn reflow(para: &[&str], first_indent: &str, rest_indent: &str, width: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = first_indent.to_string();
+    let mut has_word = false;
+    for word in para.iter().flat_map(|l| l.split_whitespace()) {
+        let needed = current.chars().count()
+            .saturating_add(usize::from(has_word))
+            .saturating_add(word.chars().count());
+        if has_word && needed > width {
+            out.push(std::mem::replace(&mut current, rest_indent.to_string()));
+            has_word = false;
+        }
+        if has_word {
+            current.push(' ');
+        }
+        current.push_str(word);
+        has_word = true;
+    }
+    out.push(current);
+    out
 }

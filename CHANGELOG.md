@@ -1,5 +1,43 @@
 # Changelog
 
+## [2.3.0] - 2026-12-26
+
+### Added
+- `code_editor` widget (src/code_editor) replacing iced's `text_editor`:
+  gutter with optional line numbers and fold markers, current-line shading,
+  soft wrap at spaces, horizontal scrolling, syntax colors from a per-line
+  highlight cache. Input handling follows iced's `text_editor` (MIT), so the
+  nano key bindings are unchanged.
+- View > Toggle Line Numbers draws numbers (it only flipped a flag before).
+- Indentation-based folding: gutter markers, View > Fold All, Unfold All,
+  Toggle Current Fold.
+- View > Toggle Whitespace (· / →) and View > Toggle Line Endings (LF/CRLF
+  markers).
+- Options > Convert Line Endings (LF <-> CRLF, written on save).
+- ^J Justify: reflows the paragraph at the cursor to 72 columns, keeping the
+  first and following lines' indentation.
+
+### Fixed
+- CRLF files were saved with LF line endings (iced's editor dropped the
+  `\r`); line endings are now detected on open and kept on save and reload.
+- Line operations (Delete/Duplicate/Transpose Line, Comment/Uncomment,
+  Indent, Upper/Lower Case) recorded no undo step.
+- ^K on a line with combining marks (e.g. "café" typed as e + U+0301)
+  also deleted the newline, joining the next line: it counted chars but each
+  delete removed a whole grapheme. It now deletes a selection to the line end.
+- The status bar always said LF; it shows the buffer's LF or CRLF.
+- Go To Line, symbol clicks and bookmarks positioned the cursor by walking
+  Up/Down, which a wrapped or folded view would throw off; the cursor is now
+  set directly.
+
+### Changed
+- Repository links point to https://github.com/dcosnet/Scitano; clone
+  instructions `cd Scitano`.
+- `scitano.desktop` uses the stock `accessories-text-editor` icon (no
+  Scitano icon file ships).
+- `Config` keeps only the settings Scitano uses (unused `default_tone`,
+  `tab_width` and `validate()` removed).
+
 ## [2.2.0] - 2026-12-18
 
 Merge of the 2.0 working line (latest-to-push, developed alongside 2.1)

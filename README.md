@@ -1,13 +1,24 @@
-# Scitano 2.2
+# Scitano 2.3
 
 **Jeremy Anderson** — info@dcos.net
-https://git.dcos.net/dcosnet/scitano/
+https://github.com/dcosnet/Scitano
 
 A hotkey-first programmer's editor built in Rust on the iced GUI framework. Scitano combines the menu structure of SciTE, strict GNU nano hotkeys, and Geany-inspired sidebar and context features into a single unified editing environment with a VS Code Dark+ visual overhaul.
 
-![Scitano 2.2 screenshot](screenshot.png)
+![Scitano 2.3 screenshot](screenshot.png)
 
 ---
+
+## What's New in 2.3
+
+- **Own editor widget** — the buffer is drawn by Scitano's `code_editor` widget instead of iced's `text_editor`, which could not show line numbers, fold or mark whitespace
+- **Line numbers** — View > Toggle Line Numbers shows them in the gutter
+- **Code folding** — indentation-based, for every language: click the ▾/▸ marker in the gutter, or use View > Fold All / Unfold All / Toggle Current Fold. Moving the cursor into a folded region opens it
+- **Whitespace and line endings** — View > Toggle Whitespace marks spaces (·) and tabs (→); View > Toggle Line Endings marks each line's LF or CRLF
+- **CRLF files stay CRLF** — line endings are detected on open and written back on save (2.2 silently saved CRLF files as LF); Options > Convert Line Endings switches a buffer between LF and CRLF
+- **^J Justify** — reflows the paragraph around the cursor to 72 columns, keeping its indentation, as nano does
+- **Undoable line operations** — Delete/Duplicate/Transpose Line, Comment, Indent, Case and Justify are each one undo step (2.2 did not record them)
+- Every menu item is now wired; there are no "not implemented yet" entries left
 
 ## What's New in 2.2
 
@@ -38,7 +49,7 @@ A hotkey-first programmer's editor built in Rust on the iced GUI framework. Scit
 - **Working bookmark navigation** — bookmarks toggle at the cursor line; Next/Prev Bookmark jump between them
 - **Clickable symbol tree** — clicking a symbol moves the cursor to its definition line
 - **Escape closes menus**; Alt+char no longer types into the buffer
-- **Honest stubs** — unimplemented menu items log `sys> '...' is not implemented yet.` instead of failing silently
+- **No silent menu items** — items that were not implemented yet logged `sys> '...' is not implemented yet.` (all are implemented as of 2.3)
 - **Clippy-clean** — zero warnings under the project's own SEI CERT/MISRA-aligned `[lints.clippy]` configuration, plus 16 unit tests covering the pure logic (log bounding, date math, find/replace, prompt editing, menu dispatch, CLI file opening)
 
 ### Carried over from 2.0
@@ -77,8 +88,8 @@ There are **no DBus, portal, or GTK dependencies** — file dialogs are an in-ap
 ### Build
 
 ```bash
-git clone https://git.dcos.net/dcosnet/scitano.git
-cd scitano
+git clone https://github.com/dcosnet/Scitano.git
+cd Scitano
 cargo build --release
 ```
 
@@ -153,7 +164,7 @@ All hotkeys follow GNU nano conventions. `^` denotes `Ctrl`.
 | `^R` | Read File | Insert a file's contents at the cursor (file dialog) |
 | `^Z` | Undo | Undo the last edit |
 | `^Y` | Redo | Redo the last undone edit |
-| `^J` | Justify | Not implemented yet (logs) |
+| `^J` | Justify | Reflow the paragraph at the cursor to 72 columns |
 | `^T` | Spell Check | Pipes the buffer through `aspell list` (requires system `aspell`) |
 | `^B` | Build & Run | Save, compile (if applicable) and run the current file |
 | `^L` | Lint | Lint the current file into the Diagnostics pane |
@@ -216,7 +227,7 @@ Implemented: New, Open, Open Selected, WriteOut, Save As, Close Tab, Reload File
 `^W Where Is (Find)` · `Find Next (F3)` · `Find Previous (Shift+F3)` · `^\ Replace` · `Replace Next` · `Go To Line (^_)` · `Toggle Bookmark (^B)` · `Next Bookmark` · `Prev Bookmark` · `Clear All Bookmarks` — all implemented (search/replace are selection- and prompt-driven; bookmarks toggle at the cursor line and have no gutter rendering yet).
 
 ### View
-`Toggle Full Screen (F11)` · `Toggle Message Window` · `Toggle Sidebar` · `Word Wrap` · `Toggle Syntax Tone` — implemented. `Toggle Line Numbers` (no gutter rendering yet), `Toggle Whitespace`, `Toggle Line Endings`, `Fold All`, `Unfold All`, `Toggle Current Fold` are stubs.
+`Toggle Full Screen (F11)` · `Toggle Message Window` · `Toggle Sidebar` · `Word Wrap` · `Toggle Syntax Tone` · `Toggle Line Numbers` · `Toggle Whitespace` (· for spaces, → for tabs) · `Toggle Line Endings` (LF/CRLF at each line end) · `Fold All` · `Unfold All` · `Toggle Current Fold`. Folds are indentation based; the gutter's ▾/▸ markers toggle them with a click.
 
 ### Build
 `Compile` · `Build` · `^B Build & Run` · `Run (F5)` · `^L Lint Syntax` · `Stop Executing` · `Clear Output` · `Next Message` · `Previous Message` — implemented. Compile and Lint run asynchronously; runs stream their output and can be stopped.
@@ -272,7 +283,7 @@ Build & run support: Rust (`rustc` + run binary), C/C++ (`gcc`/`g++` + `-lm` for
 
 ```
 scitano/
-├── Cargo.toml          # Package manifest (iced 0.13, iced_core, edition 2021, GPLv2)
+├── Cargo.toml          # Package manifest (iced 0.13, iced_core, unicode-width/-segmentation, edition 2021, GPLv2)
 ├── scitano.desktop     # Desktop entry for MIME association (Exec=scitano %F)
 ├── LICENSE             # GPLv2 full text
 ├── build.sh            # Release build script (CARGO_INCREMENTAL=0)
@@ -281,8 +292,11 @@ scitano/
 ├── README.md           # This file
 └── src/
     ├── main.rs         # App state, menu/action dispatch, async build system, UI layout
-    ├── editor.rs       # EditorTab: buffer model, undo/redo, line ops, file I/O, symbol parsing
-    ├── config.rs       # User configuration (tab width, wrap, auto-save) with validation
+    ├── editor.rs       # EditorTab: undo/redo, line ops, justify, file I/O, symbol parsing
+    ├── code_editor/    # The editor widget
+    │   ├── buffer.rs   # Lines, cursor, selection, folds, wrap, line endings, highlight cache
+    │   └── widget.rs   # Drawing (gutter, markers, caret) and mouse/keyboard input
+    ├── config.rs       # View and build settings (wrap, line numbers, whitespace, auto-save)
     └── theme.rs        # VS Code Dark+ palette, data-driven container/button style factories
 ```
 
@@ -293,13 +307,14 @@ scitano/
 - **SEI CERT** — Bounded memory (chat log, undo history), input validation, no shell construction, argument-vector-only commands, bounds-checked table access (`get`/`get_mut`)
 - **MISRA** — Data-driven dispatch tables instead of nested if/else, saturating/euclid arithmetic throughout
 - **Clippy-clean** — zero warnings under the project's 10-rule `[lints.clippy]` configuration
-- **Tested** — `cargo test` covers log bounding, civil-date math, find positions, and run-command resolution (spaces in paths)
+- **Tested** — `cargo test` covers log bounding, civil-date math, find positions, run-command resolution (spaces in paths), the editor buffer (motions, edits, folds, wrap, clicks, CRLF, highlighting) and justify
 
 ## Known Limitations
 
 - Find is selection-driven (select text, press `^W`); there is no interactive search-query prompt yet. `^\` replace uses its own two-step prompt
 - Bookmarks toggle at the cursor line but have no gutter markers
-- Line numbers and code folding are not available (iced 0.13 text_editor limits)
+- Folding follows indentation only (no syntax-aware folds); folds are not kept across sessions
+- The editor is monospace-only, and a tab is always 4 columns wide
 - Configuration is not persisted (`~/.config/scitano/config.toml` is future work); the Options menu opens properties files for editing but their settings are not applied yet
 - Timestamps are UTC (no timezone database dependency)
 - Session files store absolute paths, one per line, at `~/.config/scitano/session.txt`
@@ -308,4 +323,4 @@ scitano/
 
 GPLv2 — see [LICENSE](LICENSE) for the full text.
 
-Jeremy Anderson — info@dcos.net — https://git.dcos.net/dcosnet/scitano/
+Jeremy Anderson — info@dcos.net — https://github.com/dcosnet/Scitano

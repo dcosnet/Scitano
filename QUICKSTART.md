@@ -1,4 +1,4 @@
-# Scitano 2.2 — Quickstart Guide
+# Scitano 2.3 — Quickstart Guide
 
 ## System Requirements
 
@@ -30,8 +30,8 @@ cargo --version
 ### Option 1: Using build.sh
 
 ```bash
-git clone https://git.dcos.net/dcosnet/scitano.git
-cd scitano
+git clone https://github.com/dcosnet/Scitano.git
+cd Scitano
 ./build.sh
 ```
 
@@ -41,8 +41,8 @@ compilation disabled (`CARGO_INCREMENTAL=0 cargo build --release`).
 ### Option 2: Manual cargo build
 
 ```bash
-git clone https://git.dcos.net/dcosnet/scitano.git
-cd scitano
+git clone https://github.com/dcosnet/Scitano.git
+cd Scitano
 cargo build --release
 ```
 
@@ -51,8 +51,8 @@ The binary is at `target/release/scitano`.
 ### Option 3: Install system-wide via cargo
 
 ```bash
-git clone https://git.dcos.net/dcosnet/scitano.git
-cd scitano
+git clone https://github.com/dcosnet/Scitano.git
+cd Scitano
 cargo install --path .
 ```
 
