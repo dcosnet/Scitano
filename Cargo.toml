@@ -1,6 +1,6 @@
 [package]
 name = "scitano"
-version = "2.3.0"
+version = "2.3.1"
 edition = "2021"
 description = "Scitano v2.2 - SciTE menus, strict Nano hotkeys, Geany features in Rust/iced"
 license = "GPL-2.0-only"

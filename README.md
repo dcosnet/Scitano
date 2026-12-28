@@ -113,7 +113,8 @@ Command-line files are how file browsers launch Scitano when it is set as a MIME
 ### Install (system-wide)
 
 ```bash
-cargo install --path .
+cargo build --release
+sudo install -Dm755 target/release/scitano /usr/bin/scitano
 ```
 
 See [QUICKSTART.md](QUICKSTART.md) for detailed setup instructions.

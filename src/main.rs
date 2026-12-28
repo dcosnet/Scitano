@@ -1,4 +1,4 @@
-// Scitano v2.3.0 -- Unified Editor Engine (Visual Overhaul)
+// Scitano v2.3.1 -- Unified Editor Engine (Visual Overhaul)
 // SciTE menus | Strict Nano hotkeys | Geany sidebar/context features
 
 use iced::widget::{
@@ -496,7 +496,7 @@ impl Scitano {
             active_tab: 0,
             highlight_tone: HighlightTone::CandyPop,
             bottom_tab: BottomTab::Messages,
-            chat_log: vec!["sys> Scitano v2.3.0 initialized. Nano hotkeys active. Type ^G for help.".to_string()],
+            chat_log: vec!["sys> Scitano v2.3.1 initialized. Nano hotkeys active. Type ^G for help.".to_string()],
             aider_models: vec![],
             kill_ring: String::new(),
             last_action_was_kill: false,
@@ -512,7 +512,7 @@ impl Scitano {
             is_fullscreen: false,
             tabs: vec![
                 editor::EditorTab::new("hello.rs",
-                    "fn main() {\n    println!(\"Hello from Scitano v2.3.0!\");\n}\n\nfn greet(name: &str) {\n    println!(\"Welcome, {}!\", name);\n}\n\nstruct Config {\n    verbose: bool,\n}\n\nimpl Config {\n    fn new() -> Self {\n        Self { verbose: false }\n    }\n}\n"),
+                    "fn main() {\n    println!(\"Hello from Scitano v2.3.1!\");\n}\n\nfn greet(name: &str) {\n    println!(\"Welcome, {}!\", name);\n}\n\nstruct Config {\n    verbose: bool,\n}\n\nimpl Config {\n    fn new() -> Self {\n        Self { verbose: false }\n    }\n}\n"),
                 editor::EditorTab::new("script.py",
                     "import os\nimport sys\n\ndef main():\n    print('Python works in Scitano!')\n    print(f'CWD: {os.getcwd()}')\n\nclass Runner:\n    def __init__(self):\n        self.ready = True\n\n    def run(self):\n        if self.ready:\n            main()\n\nif __name__ == '__main__':\n    Runner().run()\n"),
             ],
@@ -2144,7 +2144,7 @@ impl Scitano {
                 text("Scitano 2.3 \u{2014} https://github.com/dcosnet/Scitano")
                     .size(11).color(theme::TEXT_SECONDARY).font(Font::MONOSPACE),
                 Space::with_width(Length::Fill),
-                text("Scitano v2.3.0").size(10).color(theme::TEXT_DIM).font(Font::MONOSPACE),
+                text("Scitano v2.3.1").size(10).color(theme::TEXT_DIM).font(Font::MONOSPACE),
             ].align_y(iced::Alignment::Center),
         ).style(theme::title_bar).width(Length::Fill).padding([4, 10]);
 

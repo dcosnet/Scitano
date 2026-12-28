@@ -53,7 +53,8 @@ The binary is at `target/release/scitano`.
 ```bash
 git clone https://github.com/dcosnet/Scitano.git
 cd Scitano
-cargo install --path .
+cargo build --release
+sudo install -Dm755 target/release/scitano /usr/bin/scitano
 ```
 
 This places `scitano` in `~/.cargo/bin/` (ensure it's in your `$PATH`).

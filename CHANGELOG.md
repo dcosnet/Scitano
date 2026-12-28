@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.3.1] - 2026-12-26
+
+### Changed
+- README and QUICKSTART install the binary to `/usr/bin` (`cargo build
+  --release`, then `install`); `cargo install` is out of the docs.
+
 ## [2.3.0] - 2026-12-26
 
 ### Added
